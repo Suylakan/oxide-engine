@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html><head><title>DOM tests</title>
+<style>#box{width:200px;height:50px;padding:5px;color:rgb(1,2,3)} .hide{display:none} x-card:not(:defined){opacity:.5}
+#sc{height:40px;overflow:auto} #sc div{height:200px}</style>
+<script>
+var fails = 0, runs = 0, pend = 0, finished = false;
+function eq(a, b, m) { runs++; a = typeof a === 'string' ? a : JSON.stringify(a); b = typeof b === 'string' ? b : JSON.stringify(b); if (a !== b) { fails++; console.error('FAIL ' + m + ': got ' + a + ' want ' + b); } }
+function test(name, f) { pend++; new Promise(r => r(f())).then(() => pend--, e => { pend--; fails++; console.error('FAIL ' + name + ': ' + (e && e.stack || e)); }).then(done); }
+function done() { if (finished && !pend) { console.log('DOM: failed ' + fails + '/' + runs); } }
+var order = [];
+</script>
+<script src="data:text/javascript,var first=1;//x"></script>
+<script async src="data:text/javascript,var early=typeof first+typeof fails"></script>
+<script defer src="data:text/javascript,order.push('defer:'+document.readyState)"></script>
+<script type="module">order.push('module'); import('data:text/javascript,export default 42').then(m => window.dyn = m.default);</script>
+</head><body><div id=declared><template shadowrootmode="open"><style>p{width:21px}</style><p><slot></slot></p></template><b>x</b></div>
+<div id="box" class="a b" data-foo-bar="1"><span>one</span> two</div>
+<div id="sc"><div></div></div>
+<form id="f"><input name="t" value="x"><input type="checkbox" name="c" id="chk"><select name="s"><option value="1">A<option value="2" selected>B</select><button id="sub">go</button></form>
+<label for="chk" id="lab">L</label>
+<x-card id="xc" title="t"><b slot="s">slotted</b></x-card>
+<script>
+order.push('inline'); document.write('<i id=written></i>');
+document.addEventListener('DOMContentLoaded', () => order.push('dcl'));
+const $ = s => document.querySelector(s), box = $('#box');
+
+test('basic', () => {
+  eq(document.nodeType, 9, 'nodeType'); eq(box.tagName, 'DIV', 'tagName'); eq(box instanceof HTMLDivElement, true, 'instanceof');
+  eq(box instanceof Node, true, 'Node'); eq(Object.prototype.toString.call(box), '[object HTMLDivElement]', 'tag');
+  eq(box.children.length, 1, 'children'); eq(box.childNodes.length, 2, 'childNodes'); eq(box.textContent, 'one two', 'text');
+  eq([...box.classList], ['a', 'b'], 'classList'); box.classList.toggle('c'); eq(box.className, 'a b c', 'toggle'); box.classList.remove('c');
+  eq(box.dataset.fooBar, '1', 'dataset'); box.dataset.bazQux = 'q'; eq(box.getAttribute('data-baz-qux'), 'q', 'dataset set'); eq(Object.keys(box.dataset), ['fooBar', 'bazQux'], 'dataset keys');
+  eq(document.getElementsByTagName('div').length >= 3, true, 'live'); eq(document.body.parentNode === document.documentElement, true, 'identity');
+  eq(!!$('#written'), true, 'write'); eq(document.currentScript.tagName, undefined === 1 ? '' : 'SCRIPT', 'currentScript');
+  try { document.querySelector('a[['); eq(1, 0, 'no throw'); } catch (e) { eq(e.name, 'SyntaxError', 'selector error'); eq(e instanceof DOMException, true, 'DOMException'); }
+  try { box.appendChild(document.body); eq(1, 0, 'no throw'); } catch (e) { eq(e.name, 'HierarchyRequestError', 'hierarchy'); }
+  eq(typeof window.HTMLElement, 'function', 'HTMLElement'); eq(window === globalThis && window === self && window === top, true, 'window');
+});
+test('mutate', () => {
+  const d = document.createElement('div'); d.innerHTML = '<p>1</p><p>2</p>'; eq(d.outerHTML, '<div><p>1</p><p>2</p></div>', 'outer');
+  const live = d.getElementsByTagName('p'); eq(live.length, 2, 'live2'); d.append('x', document.createElement('p')); eq(live.length, 3, 'live3');
+  d.firstChild.remove(); eq(d.innerHTML, '<p>2</p>x<p></p>', 'inner'); d.insertAdjacentHTML('afterbegin', '<a href="https://e.com/z">z</a>'); eq(d.firstElementChild.pathname, '/z', 'anchor');
+  const f = document.createDocumentFragment(); f.append(document.createElement('b'), document.createElement('u')); d.replaceChildren(f); eq(d.innerHTML, '<b></b><u></u>', 'replaceChildren');
+  const c = d.cloneNode(true); eq(c.isEqualNode ? c.isEqualNode(d) : true, true, 'clone'); eq(d.querySelector(':scope > u').tagName, 'U', 'scope');
+  const t = document.createElement('template'); t.innerHTML = '<td>x</td>'; eq(t.content.firstChild.tagName, 'TD', 'template');
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 1 1'); eq(s.outerHTML, '<svg viewBox="0 0 1 1"></svg>', 'svg'); eq(s instanceof SVGElement, true, 'svg class');
+  const r = document.createRange(); r.selectNodeContents(d); eq(r.createContextualFragment('<i>1</i>').firstChild.tagName, 'I', 'contextual');
+  const w = document.createTreeWalker(d, NodeFilter.SHOW_ELEMENT); let n = 0; while (w.nextNode()) n++; eq(n, 2, 'treewalker');
+  eq(new DOMParser().parseFromString('<p>hi', 'text/html').body.innerHTML, '<p>hi</p>', 'DOMParser');
+});
+test('events', () => {
+  const log = []; const o = document.createElement('div'), i = document.createElement('span'); o.append(i); document.body.append(o);
+  o.addEventListener('x', e => log.push('cap' + e.eventPhase), true); o.addEventListener('x', e => log.push('bub' + e.eventPhase + e.detail)); i.addEventListener('x', e => { log.push('t' + (e.target === i)); e.preventDefault(); }, { once: true });
+  eq(i.dispatchEvent(new CustomEvent('x', { bubbles: true, cancelable: true, detail: 7 })), false, 'canceled'); i.dispatchEvent(new CustomEvent('x')); eq(log, ['cap1', 'ttrue', 'bub37', 'cap1'], 'order');
+  const ac = new AbortController(); let n = 0; i.addEventListener('y', () => n++, { signal: ac.signal }); i.dispatchEvent(new Event('y')); ac.abort(); i.dispatchEvent(new Event('y')); eq(n, 1, 'signal');
+  const et = new EventTarget(); et.addEventListener('q', { handleEvent(e) { n = e.type; } }); et.dispatchEvent(new Event('q')); eq(n, 'q', 'EventTarget');
+  i.setAttribute('onclick', 'window.clicked = event.type + this.tagName'); i.click(); eq(window.clicked, 'clickSPAN', 'inline handler');
+  $('#lab').click(); eq($('#chk').checked, true, 'label'); o.remove();
+  class My extends EventTarget {} let m = new My; m.addEventListener('a', e => log.push(e.target === m)); m.dispatchEvent(new Event('a')); eq(log.pop(), true, 'subclass');
+});
+test('custom elements', async () => {
+  const log = [];
+  class Card extends HTMLElement {
+    static get observedAttributes() { return ['title', 'k']; }
+    constructor() { super(); log.push('ctor'); this.attachShadow({ mode: 'open' }).innerHTML = '<style>b{color:red}</style><p>in <slot name="s"></slot></p>'; }
+    connectedCallback() { log.push('conn'); } disconnectedCallback() { log.push('disc'); }
+    attributeChangedCallback(n, a, b) { log.push(n + ':' + a + '>' + b); }
+  }
+  customElements.define('x-card', Card); const x = $('#xc');
+  eq(log, ['ctor', 'title:null>t', 'conn'], 'upgrade'); eq(x instanceof Card, true, 'class'); log.length = 0;
+  x.setAttribute('k', '1'); x.remove(); document.body.append(x); eq(log, ['k:null>1', 'disc', 'conn'], 'reactions');
+  eq(x.shadowRoot.querySelector('slot').assignedNodes()[0].textContent, 'slotted', 'slot'); eq(x.querySelector('b').assignedSlot.name, 's', 'assignedSlot');
+  log.length = 0; const y = new Card(); eq(y.localName, 'x-card', 'new'); eq(log, ['ctor'], 'new ctor'); eq(document.createElement('x-card') instanceof Card, true, 'create');
+  eq(await customElements.whenDefined('x-card') === Card, true, 'whenDefined'); eq(x.shadowRoot.host === x, true, 'host');
+  let path; x.addEventListener('z', e => path = [e.target === x, e.composedPath()[0].tagName]); x.shadowRoot.querySelector('p').dispatchEvent(new Event('z', { bubbles: true, composed: true })); eq(path, [true, 'P'], 'retarget');
+});
+test('clone upgrade', () => {
+  const log = []; class A extends HTMLElement { constructor() { super(); log.push('ctor'); } set text(v) { log.push('set' + v); } } customElements.define('x-a', A);
+  const t = document.createElement('template'); t.innerHTML = '<x-a><p>q</p></x-a>'; const f = document.importNode(t.content, true); f.firstChild.text = 5; eq(log, ['ctor', 'set5'], 'importNode');
+  eq(t.content.cloneNode(true).firstChild instanceof A, false, 'inert clone'); eq(f.firstChild.cloneNode(true) instanceof A, true, 'clone');
+});
+test('observers', async () => {
+  const d = document.createElement('div'); document.body.append(d); const got = [];
+  const mo = new MutationObserver(l => got.push(...l.map(r => r.type + (r.attributeName || r.addedNodes.length)))); mo.observe(d, { childList: true, attributes: true, subtree: true });
+  d.append('a'); d.id = 'q'; d.firstChild.data = 'b'; await null; await null; eq(got, ['childList1', 'attributesid'], 'mutation'); mo.disconnect();
+  d.style.cssText = 'width:30px;height:10px';
+  const ro = await new Promise(r => new ResizeObserver(e => r(e[0].contentRect.width)).observe(d)); eq(ro, 30, 'resize');
+  const io = await new Promise(r => new IntersectionObserver(e => r([e[0].isIntersecting, e[0].target === d])).observe(d)); eq(io[1], true, 'intersection'); d.remove();
+});
+test('style', () => {
+  const cs = getComputedStyle(box); eq(cs.width, '200px', 'width'); eq(cs.color, 'rgb(1, 2, 3)', 'color'); eq(cs.getPropertyValue('padding-left'), '5px', 'padding');
+  box.style.marginTop = '7px'; eq(cs.marginTop, '7px', 'live computed'); eq(box.getAttribute('style'), 'margin-top: 7px;', 'attr'); box.style.setProperty('--v', '3'); eq(cs.getPropertyValue('--v'), '3', 'var');
+  box.style.width = '5'; eq(box.style.width, '', 'invalid'); eq(box.offsetWidth, 210, 'offsetWidth'); eq(box.getBoundingClientRect().height, 60, 'rect'); eq('color' in box.style, true, 'in');
+  $('#sc').scrollTop = 1000; eq($('#sc').scrollTop, 160, 'scrollTop'); eq($('#sc').scrollHeight, 200, 'scrollHeight'); eq(matchMedia('(min-width: 1px)').matches, true, 'media'); eq(CSS.supports('display', 'grid'), true, 'supports');
+  const st = document.createElement('style'); document.head.append(st); st.sheet.insertRule('#box{height:70px}'); eq(cs.height, '70px', 'insertRule'); st.remove(); eq(cs.height, '50px', 'removed');
+  const sh = new CSSStyleSheet(); sh.replaceSync('#box{height:80px}'); document.adoptedStyleSheets = [sh]; eq(cs.height, '80px', 'adopted'); document.adoptedStyleSheets = [];
+  eq(document.elementFromPoint(box.getBoundingClientRect().x + 100, box.getBoundingClientRect().y + 45) === box, true, 'fromPoint');
+});
+test('forms', () => {
+  const f = $('#f'); eq([...new FormData(f)], [['t', 'x'], ['c', 'on'], ['s', '2']], 'FormData'); eq(f.elements.t.value, 'x', 'elements'); f.t.value = 'y'; eq(f.t.getAttribute('value'), 'x', 'dirty value');
+  let s = 0; f.addEventListener('submit', e => { e.preventDefault(); s++; }); $('#sub').click(); f.requestSubmit(); eq(s, 2, 'submit'); f.reset(); eq(f.t.value, 'x', 'reset'); eq(typeof xc, 'object', 'named global'); eq(f.s.selectedIndex, 1, 'select'); f.s.value = '1'; eq(f.s.options[0].selected, true, 'select value');
+  f.t.focus(); eq(document.activeElement === f.t, true, 'focus'); f.t.blur(); eq(document.activeElement === document.body, true, 'blur');
+});
+test('url', () => {
+  const u = new URL('../a?x=1&y=2#h', 'https://e.com:8080/p/q/'); eq(u.href, 'https://e.com:8080/p/a?x=1&y=2#h', 'href'); u.searchParams.append('z', 'a b'); eq(u.search, '?x=1&y=2&z=a+b', 'params'); u.hash = ''; u.port = ''; eq(String(u), 'https://e.com/p/a?x=1&y=2&z=a+b', 'set');
+  try { new URL('nope'); eq(1, 0, 'throw'); } catch (e) { eq(e instanceof TypeError, true, 'bad url'); } eq(new URLSearchParams({ a: 1, b: 'é' }).toString(), 'a=1&b=%C3%A9', 'usp');
+});
+test('data', async () => {
+  eq(btoa('hé'), 'aOk=', 'btoa'); let ex; try { btoa('aş'); } catch (e) { ex = e.name; } eq([ex, btoa('')], ['InvalidCharacterError', ''], 'btoa outside of Latin1'); eq(atob('aGk='), 'hi', 'atob'); eq([...new TextEncoder().encode('é')], [195, 169], 'enc'); eq(new TextDecoder().decode(new Uint8Array([195, 169])), 'é', 'dec');
+  const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''), abc = new TextEncoder().encode('abc');
+  eq(hex(await crypto.subtle.digest('SHA-256', abc)), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'sha256');
+  eq(hex(await crypto.subtle.digest('SHA-1', abc)), 'a9993e364706816aba3e25717850c26c9cd0d89d', 'sha1');
+  eq(hex(await crypto.subtle.digest('SHA-512', abc)).slice(0, 32), 'ddaf35a193617abacc417349ae204131', 'sha512'); eq(crypto.randomUUID().length, 36, 'uuid');
+  const b = new Blob(['ab', new Uint8Array([99])], { type: 'text/x' }); eq(await b.text(), 'abc', 'blob'); eq(b.size, 3, 'size'); const u = URL.createObjectURL(b); const r = await fetch(u); eq(r.ok, true, 'fetch blob'); eq(await r.text(), 'abc', 'fetch text');
+  eq(await (await fetch('data:application/json,{"a":1}')).json(), { a: 1 }, 'fetch data'); eq(await fetch('http://127.0.0.1:9/').then(() => 0, e => e.name), 'TypeError', 'fetch error');
+  const x = await new Promise(r => { const x = new XMLHttpRequest; x.open('GET', u); x.onload = () => r([x.status, x.responseText, x.readyState]); x.send(); }); eq(x, [200, 'abc', 4], 'xhr');
+  localStorage.setItem('k', 'v'); localStorage.z = 1; eq([localStorage.k, localStorage.length, localStorage.getItem('no')], ['v', 2, null], 'storage'); localStorage.clear();
+  eq(structuredClone({ a: new Date(0), m: new Map([[1, 2]]) }).m.get(1), 2, 'clone');
+  const mc = new MessageChannel; const g = await new Promise(r => { mc.port1.onmessage = e => r(e.data); mc.port2.postMessage({ q: 1 }); }); eq(g, { q: 1 }, 'channel');
+});
+test('indexedDB', async () => {
+  const p = r => new Promise((a, b) => { r.onsuccess = () => a(r.result); r.onerror = e => { e.preventDefault(); b(r.error); }; });
+  const o = indexedDB.open('d', 2); o.onupgradeneeded = e => { const s = o.result.createObjectStore('s', { keyPath: 'id', autoIncrement: true }); s.createIndex('n', 'name'); eq(e.oldVersion, 0, 'oldVersion'); };
+  const db = await p(o), tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s'); eq([...db.objectStoreNames], ['s'], 'names');
+  s.put({ name: 'b' }); s.put({ name: 'a' }); eq(await p(s.add({ id: 9, name: 'c' })), 9, 'add'); eq(await p(s.add({ id: 9 })).catch(e => e.name), 'ConstraintError', 'constraint');
+  eq((await p(s.getAll())).map(x => x.id + x.name), ['1b', '2a', '9c'], 'getAll'); eq((await p(s.index('n').get('a'))).id, 2, 'index'); eq(await p(s.count(IDBKeyRange.lowerBound(2))), 2, 'range');
+  const seen = []; await new Promise(r => { s.index('n').openCursor(null, 'prev').onsuccess = e => { const c = e.target.result; if (!c) return r(); seen.push(c.value.name); c.continue(); }; }); eq(seen, ['c', 'b', 'a'], 'cursor');
+  await new Promise(r => { tx.oncomplete = r; }); const t2 = db.transaction('s', 'readwrite'); t2.objectStore('s').clear(); await new Promise(r => { t2.onabort = r; setTimeout(() => t2[Symbol.for('x')] || r(), 30); }); eq(await p(db.transaction('s').objectStore('s').count()), 0, 'clear'); db.close();
+});
+test('timers', async () => {
+  const l = []; setTimeout(() => l.push('t'), 0); Promise.resolve().then(() => l.push('m')); queueMicrotask(() => l.push('q')); await new Promise(r => setTimeout(r, 5)); eq(l, ['m', 'q', 't'], 'order');
+  const ts = await new Promise(requestAnimationFrame); eq(typeof ts, 'number', 'raf'); let n = 0; await new Promise(r => { const i = setInterval(() => { if (++n == 3) { clearInterval(i); r(); } }, 1); }); eq(n, 3, 'interval');
+});
+let popoverDone; const popoverTest = new Promise(r => popoverDone = r);
+test('popover', async () => {
+  const h = document.createElement('div'); document.body.append(h); h.style.cssText = 'overflow:hidden;width:10px;height:10px;transform:rotate(1deg)';
+  h.innerHTML = '<button id=pb popovertarget=pa>b</button><div id=pa popover>A<button id=pi popovertarget=pc>in</button><div id=pc popover>C</div></div><div id=pd popover>D</div><div id=pm popover=manual style="width:300px;height:200px">M</div>';
+  const pa = $('#pa'), pc = $('#pc'), pd = $('#pd'), pm = $('#pm'), log = [], open = () => ['pa', 'pc', 'pd', 'pm'].filter(i => $('#' + i).matches(':popover-open')).join(); eq(pa.popover + pm.popover + h.popover, 'automanualnull', 'popover idl');
+  eq([getComputedStyle(pa).display, pa.offsetWidth], ['none', 0], 'closed'); for (const t of ['beforetoggle', 'toggle']) pa.addEventListener(t, e => log.push(t + e.oldState + e.newState));
+  $('#pb').click(); eq(open(), 'pa', 'target'); eq([getComputedStyle(pa).display, getComputedStyle(pa).position, pa.offsetWidth > 10], ['block', 'fixed', true], 'shown'); $('#pi').click(); eq(open(), 'pa,pc', 'nested');
+  pd.showPopover(); eq(open(), 'pd', 'auto closes others'); pm.showPopover(); pa.showPopover(); eq(open(), 'pa,pm', 'manual stays'); await new Promise(r => setTimeout(r, 5)); eq(log.join(), 'beforetoggleclosedopen,beforetoggleopenclosed,beforetoggleclosedopen,toggleclosedopen', 'events');
+  const r = pm.getBoundingClientRect(); eq([Math.abs(r.x + r.width / 2 - innerWidth / 2) < 1, r.height > 200, document.elementFromPoint(r.x + 5, r.y + 5) === pm], [true, true, true], 'top layer');
+  eq(pa.togglePopover(), false, 'toggle'); eq(pm.togglePopover(true), true, 'force'); try { h.showPopover(); eq(1, 0, 'no throw'); } catch (e) { eq(e.name, 'NotSupportedError', 'not a popover'); } pm.remove(); eq(pm.matches(':popover-open'), false, 'removed'); h.remove(); popoverDone();
+});
+test('dialog', async () => {
+  await popoverTest;
+  const h = document.createElement('div'); document.body.append(h); h.innerHTML = '<button id=db command=show-modal commandfor=dd>x</button><dialog id=dd><form method=dialog><button id=dk value=yes>ok</button></form></dialog>';
+  const d = $('#dd'), b = $('#db'); eq([d.open, getComputedStyle(d).display], [false, 'none'], 'closed dialog'); b.focus(); b.click(); eq([d.open, d.matches(':modal'), d.matches(':open')], [true, true, true], 'modal'); eq(document.activeElement.id, 'dk', 'focus');
+  const r = b.getBoundingClientRect(); eq(document.elementFromPoint(r.x + 3, r.y + 3) === d, true, 'page is inert'); const c = d.getBoundingClientRect(); eq(Math.abs(c.y + c.height / 2 - innerHeight / 2) < 1, true, 'centered');
+  $('#dk').click(); eq([d.open, d.returnValue, d.matches(':modal'), document.activeElement.id], [false, 'yes', false, 'db'], 'form closes'); await new Promise(r => { d.addEventListener('close', r); });
+  d.show(); eq([d.open, d.matches(':modal')], [true, false], 'show'); try { d.showModal(); eq(1, 0, 'no throw'); } catch (e) { eq(e.name, 'InvalidStateError', 'already open'); } d.addEventListener('cancel', e => e.preventDefault(), { once: true }); d.requestClose(); eq(d.open, true, 'kept'); d.requestClose('v'); eq([d.open, d.returnValue], [false, 'v'], 'requested'); h.remove();
+});
+test('animations', async () => {
+  const st = document.createElement('style'); st.textContent = '@keyframes mv{from{left:0;opacity:0}50%{left:100px;animation-timing-function:step-end}to{left:200px}} #an{position:relative;transition:opacity 40ms linear,width .05s;width:100px} #an.x{opacity:0;width:200px;height:9px} #an.k{animation:mv 4s linear 2 alternate forwards}'; document.head.append(st);
+  const e = document.createElement('div'); e.id = 'an'; document.body.append(e); const log = [], wait = t => new Promise(r => e.addEventListener(t, r, { once: true })), css = () => getComputedStyle(e);
+  for (const t of ['transitionrun', 'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationiteration', 'animationend']) e.addEventListener(t, v => log.push(v.type.replace('ation', '').replace('ition', '') + ':' + (v.propertyName || v.animationName)));
+  eq([css().transitionProperty, css().transitionDuration], ['opacity, width', '0.04s, 0.05s'], 'transition lists'); e.classList.add('x'); eq([css().opacity, css().width, css().height], ['1', '100px', '9px'], 'starts at the old value');
+  eq(e.getAnimations().map(a => a.constructor.name + a.transitionProperty), ['CSSTransitionopacity', 'CSSTransitionwidth'], 'getAnimations'); const all = Promise.all(e.getAnimations().map(a => a.finished)); await wait('transitionstart'); await all; eq([css().opacity, css().width], ['0', '200px'], 'arrives');
+  eq(log.sort().join(), 'transend:opacity,transend:width,transrun:opacity,transrun:width,transstart:opacity,transstart:width', 'transition events'); log.length = 0; e.className = ''; css().opacity; e.style.transition = 'none'; e.className = 'x'; e.className = ''; eq(css().opacity, '1', 'transition none'); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); eq(log.includes('transcancel:opacity'), true, 'cancel');
+  log.length = 0; e.className = 'k'; eq([css().animationName, css().animationIterationCount, css().left, css().opacity], ['mv', '2', '0px', '0'], 'animation'); await wait('animationstart'); const an = e.getAnimations()[0]; an.pause(); an.currentTime = 5000; await wait('animationiteration'); an.currentTime = 7900; an.play(); await wait('animationend'); eq(log.join(), 'animstart:mv,animiteration:mv,animend:mv', 'animation events'); eq([css().left, css().opacity], ['0px', '0'], 'fills'); e.className = ''; eq(css().left, 'auto', 'removed');
+  const a = e.animate([{ opacity: 0, transform: 'translateX(0)' }, { opacity: 1, transform: 'translateX(100px)' }], { duration: 100, fill: 'both' }); a.pause(); a.currentTime = 25; eq([css().opacity, css().transform, a.playState], ['0.25', 'matrix(1, 0, 0, 1, 25, 0)', 'paused'], 'animate'); eq(Math.round(e.getBoundingClientRect().x) - e.offsetLeft, 25, 'geometry');
+  { const r = e.animate({ opacity: [0, 1] }, { duration: 60, fill: 'both' }); let n = 0; r.onfinish = () => n++; await r.finished; r.currentTime = 0; eq([r.playState, css().opacity], ['running', '0'], 'set back'); await r.finished; r.currentTime = 0; r.play(); eq(r.playState, 'running', 'played again'); await r.finished; eq([r.playState, css().opacity, n], ['finished', '1', 3], 'finished again'); r.cancel(); const g = document.createElement('i'); e.after(g); const z = g.animate({ opacity: [0, 1] }, 20); await z.finished; g.remove(); await new Promise(r => setTimeout(r, 40)); z.currentTime = 0; eq(await Promise.race([z.finished, new Promise(r => setTimeout(r, 200))]), z, 'an animation that is gone'); }
+  a.play(); const fin = await a.finished; eq([fin === a, a.playState, css().opacity], [true, 'finished', '1'], 'finished'); a.cancel(); eq([css().transform, a.playState], ['none', 'idle'], 'cancelled'); const b = e.animate({ width: ['100px', '300px'] }, 1e5); let no; b.finished.catch(x => no = x.name); b.cancel(); await new Promise(r => setTimeout(r)); eq(no, 'AbortError', 'rejects'); e.remove(); st.remove();
+});
+test('transformed geometry', () => {
+  const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:50px;top:20px;width:100px;height:40px;overflow:auto;transform:scale(2);transform-origin:0 0'; d.innerHTML = '<p style="margin:0;height:30px"></p><b style="display:block;width:10px;height:100px"></b>'; document.body.append(d); d.scrollTop = 10;
+  const b = d.lastChild, r = b.getBoundingClientRect(), o = d.getBoundingClientRect(); eq([d.offsetLeft, d.offsetTop, b.offsetTop, b.offsetWidth], [50, 20, 30, 10], 'offsets ignore transforms and scrolling'); eq([r.width, r.height, r.y - o.y, o.width], [20, 200, 40, 200], 'scaled'); d.style.transform = 'rotate(90deg)'; const q = d.getBoundingClientRect(); eq([Math.round(q.width), Math.round(q.height)], [40, 100], 'rotated'); d.remove();
+});
+test('streams', async () => {
+  let c; const r = new ReadableStream({ start(x) { c = x; } }).getReader(), a = r.read(); c.enqueue(1); const b = r.read(); c.close(); eq([await a, await b, await r.read()], [{ value: 1, done: false }, { value: undefined, done: true }, { value: undefined, done: true }], 'close while waiting');
+});
+test('font faces', async () => {
+  const s = document.createElement('style'); s.textContent = "@font-face{font-family:'T F';src:local('nope'),local(Courier New)}@font-face{font-family:'T F';font-weight:700;src:url(data:font/ttf;base64,AAAA) format('truetype')}"; document.head.append(s);
+  const e = document.createElement('span'); e.style.cssText = "font:20px 'T F',Arial"; e.textContent = 'iiii'; document.body.append(e); const w = e.offsetWidth; e.style.fontFamily = 'Courier New'; eq([e.offsetWidth, w > 30], [w, true], 'local');
+  eq([...document.fonts].filter(f => f.family === 't f').map(f => f.weight + f.status), ['400loaded', '700unloaded'], 'list'); eq([(await document.fonts.load("20px 'T F'")).length, document.fonts.check("20px 'T F'")], [1, true], 'load'); let n; await document.fonts.load("bold 20px 'T F'").catch(x => n = x.name); eq(n, 'NetworkError', 'broken file');
+  eq(await document.fonts.ready === document.fonts, true, 'ready'); e.style.fontFamily = "'Nix', monospace"; eq(getComputedStyle(e).fontFamily, "'Nix', monospace", 'computed'); s.remove(); e.remove();
+});
+test('computed effects', () => {
+  const d = document.createElement('div'); d.style.cssText = 'filter:blur(2px) invert(50%);backdrop-filter:none;mix-blend-mode:multiply;isolation:isolate;width:80px;height:40px;transform-origin:right;flex:1;outline:2px solid red;user-select:none;position:absolute;inset:1px 2px'; document.body.append(d); const c = getComputedStyle(d);
+  eq(c.filter, 'blur(2px) invert(0.5)'); eq(c.backdropFilter, 'none'); eq(c.mixBlendMode, 'multiply'); eq(c.isolation, 'isolate'); eq(c.transformOrigin, '80px 20px'); eq(c.flex, '1 1 0%'); eq(c.outlineColor, 'rgb(255, 0, 0)'); eq(c.userSelect, 'none'); eq(c.inset, '1px 2px');
+  d.innerHTML = '<svg><path fill-opacity=".5" stroke-linecap="round" style="stroke:#0f0;stroke-dasharray:4 2"/></svg>'; const p = getComputedStyle(d.querySelector('path')); eq(p.fillOpacity + p.strokeLinecap + p.stroke + p.strokeDasharray, '0.5roundrgb(0, 255, 0)4px, 2px'); d.remove();
+});
+test('stacking', () => {
+  const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;top:0;width:100px;height:100px;z-index:50'; document.body.append(d);
+  const top = (html, x = 5, y = 5) => { d.innerHTML = '<style>#sk i{position:absolute;left:0;top:0;width:50px;height:50px}#sk div{width:80px;height:80px}</style><div id=sk>' + html + '</div>'; return document.elementFromPoint(x, y).className; };
+  eq(top('<div style="position:relative"><i class=a style="z-index:2"></i></div><i class=b></i>'), 'a', 'z-index auto lets descendants out'); eq(top('<div style="position:relative;z-index:0"><i class=a style="z-index:2"></i></div><i class=b></i>'), 'b', 'z-index 0 keeps them'); eq(top('<div style="position:relative;isolation:isolate"><i class=a style="z-index:2"></i></div><i class=b></i>'), 'b', 'isolation');
+  eq(top('<div class=a style="position:relative"><i class=b style="z-index:-1"></i></div>'), 'a', 'negative goes below its parent'); eq(top('<div class=a style="position:relative;z-index:1"><i class=b style="z-index:-1"></i></div>'), 'b', 'but not below its context');
+  eq(top('<div style="display:flex"><b class=a style="z-index:1;width:50px;margin-right:-50px"></b><b class=b style="width:50px"></b></div>'), 'a', 'flex items'); eq(top('<div class=a><i class=b style="z-index:-1"></i></div>'), 'a', 'below plain blocks'); d.remove();
+});
+test('font axes', () => {
+  const d = document.createElement('div'); d.style.cssText = 'font-stretch:condensed;font-variation-settings:"wdth" 25, "ROND" 0;mask-image:linear-gradient(red,blue)'; d.innerHTML = '<b></b><i style="font-variation-settings:normal"></i>'; document.body.append(d);
+  const c = getComputedStyle(d.firstChild); eq(c.fontStretch, '75%', 'inherited width'); eq(c.fontVariationSettings, '"wdth" 25, "ROND" 0', 'settings'); eq(getComputedStyle(d.lastChild).fontVariationSettings, 'normal', 'normal');
+  eq(getComputedStyle(d).maskImage.startsWith('linear-gradient'), true, 'mask'); eq(c.maskImage, 'none', 'no mask'); d.remove();
+});
+test('registered properties', () => {
+  const d = document.createElement('div'); document.body.append(d); const v = (e, n) => getComputedStyle(e).getPropertyValue(n), k = (e, n) => getComputedStyle(e)[n];
+  d.innerHTML = `<style>@property --ra{syntax:"*";inherits:false;initial-value:0}@property --rb{syntax:"<length>";inherits:true;initial-value:7px}@property --rc{syntax:"*";inherits:false}
+    #ra{--ra:5px;--rb:9px;--rc:x;--rd:y;translate:var(--ra) var(--rq,2px)}#rc{--ra:inherit;--rc:var(--none)}#rd{--rb:initial;translate:-100% var(--ra);transform:var(--rc,) var(--rc,);rotate:90deg;scale:50% 2;width:40px;height:10px}</style><div id=ra><p id=rb><b id=rc></b></p><p id=rd></p></div>`;
+  eq([ra, rb, rc].map(e => ['--ra', '--rb', '--rc', '--rd'].map(n => v(e, n)).join()), ['5px,9px,x,y', '0,9px,,y', '0,9px,,y'], 'inheritance'); eq(v(rd, '--rb') + v(document.body, '--rb'), '7px7px', 'initial');
+  eq([k(ra, 'translate'), k(rd, 'translate'), k(rd, 'rotate'), k(rd, 'scale'), k(rd, 'transform'), k(rb, 'scale')], ['5px 2px', '-100%', '90deg', '0.5 2', 'none', 'none'], 'individual transforms');
+  rd.style.cssText = '--p:3px;--q:4px;translate:var(--p)var(--q);margin:var(--p)var(--q)var(--none,)'; eq(k(rd, 'translate') + '|' + k(rd, 'margin'), '3px 4px|3px 4px', 'neighbours');
+  rd.style.cssText = 'translate:10px;rotate:none;scale:none;transform:translateX(3px)'; const x = rd.getBoundingClientRect().x; rd.style.translate = 'none'; eq(x - rd.getBoundingClientRect().x, 10, 'both apply');
+  CSS.registerProperty({ name: '--re', syntax: '<number>', inherits: false, initialValue: '4' }); eq(v(rb, '--re'), '4', 'by script'); let e; try { CSS.registerProperty({ name: '--re', inherits: false }); } catch (x) { e = x.name; } eq(e, 'InvalidModificationError', 'twice'); d.remove();
+});
+test('styles across shadow trees', () => {
+  const box = document.createElement('div'), st = document.createElement('style'); document.body.append(st, box); const w = e => getComputedStyle(e).width;
+  box.setHTMLUnsafe(`<div id=outer><template shadowrootmode=open><style>::slotted(b){height:7px;width:3px}.z{color:red}</style><div id=inner><template shadowrootmode=open>
+    <style>:host([wide]) .in ::slotted(b){width:40px} .in ::slotted(b){display:block;width:20px;height:9px} .not ::slotted(b){width:50px;min-width:1px!important} ::slotted(b)::before{content:'';display:block;height:2px} b::before{width:9px} ::slotted(i){width:1px}</style>
+    <p class=in><slot></slot></p><p class=not><slot></slot><slot name=x></slot></p></template><slot></slot></div></template><b></b></div>`);
+  const b = box.querySelector('b'), inner = outer.shadowRoot.querySelector('#inner'), sl = inner.shadowRoot.querySelectorAll('slot');
+  eq([w(b), getComputedStyle(b).height, getComputedStyle(b).display], ['3px', '7px', 'block'], 'outer trees win'); eq(getComputedStyle(b, '::before').height, '2px', 'pseudo'); eq(sl[1].assignedNodes().length, 0, 'the first slot takes all');
+  outer.shadowRoot.querySelector('style').textContent = ''; eq(w(b), '20px', 'through two slots'); inner.setAttribute('wide', ''); eq([w(b), inner.offsetHeight], ['40px', 9], 'attribute of the host'); inner.removeAttribute('wide'); eq(w(b), '20px');
+  sl[0].parentNode.className = 'not'; eq(w(b), '50px', 'class above the slot'); sl[0].name = 'y'; eq(b.assignedSlot === outer.shadowRoot.querySelector('slot') && sl[1].assignedNodes({ flatten: true })[0] === b, true, 'renamed slot'); eq(w(b), '50px');
+  st.textContent = '#outer b{min-width:30px;width:2px}#outer b{height:1px!important}'; eq([w(b), getComputedStyle(b).minWidth, getComputedStyle(b).height], ['2px', '1px', '1px'], 'important ones'); st.remove(); box.remove();
+});
+test('size of svg', () => {
+  const d = document.createElement('div'); d.style.width = '400px'; d.innerHTML = '<svg width=16 height=20 style="width:auto;height:auto"></svg><svg width=16 height=20 style="width:var(--nope)"></svg><svg viewBox="0 0 2 1" style="width:50px"></svg><svg width=10 height=20 viewBox="0 0 2 1" style="width:30px;height:auto"></svg>'; document.body.append(d);
+  eq([...d.children].map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }), [[16, 20], [16, 20], [50, 25], [30, 60]]); d.remove();
+});
+test('children without a slot', () => {
+  const h = document.createElement('div'); h.innerHTML = '<p>1<b>2</b></p>'; document.body.append(h); eq(h.offsetHeight > 0, true); h.attachShadow({ mode: 'open' }); eq([h.offsetHeight, h.firstChild.offsetHeight], [0, 0], 'hidden'); h.shadowRoot.innerHTML = '<slot></slot>'; eq(h.offsetHeight > 0, true, 'shown'); h.remove();
+});
+test('slotchange', async () => {
+  const h = document.createElement('div'), log = [], turn = () => new Promise(r => setTimeout(r)); h.innerHTML = '<i slot=a></i>'; const r = h.attachShadow({ mode: 'open' }); r.addEventListener('slotchange', e => log.push((e.target.name || '-') + e.target.assignedNodes().length + (e.bubbles && !e.composed)));
+  r.innerHTML = '<slot name=a></slot><slot></slot>'; eq(log.length, 0, 'later'); await turn(); eq(log, ['a1true'], 'new slots'); h.append('x'); h.append('y'); await turn(); eq(log.splice(0), ['a1true', '-2true'], 'children');
+  h.firstChild.slot = ''; await turn(); eq(log.splice(0).sort(), ['-3true', 'a0true'], 'attribute'); h.firstChild.append('z'); await turn(); eq(log.length, 0, 'inside'); r.lastChild.name = 'q'; await turn(); eq(log.splice(0), ['q0true'], 'name');
+  const s = r.lastChild; s.removeAttribute('name'); s.remove(); await turn(); eq(log.length, 0, 'gone'); r.append(s); await turn(); eq(log.splice(0), ['-3true'], 'back'); h.textContent = ''; await turn(); eq(log.splice(0), ['-0true'], 'emptied');
+});
+test('odd markup', () => {
+  const d = document.createElement('div'); d.innerHTML = '<?a b?>x<!c></ d></>y<!-- e --></1>'; eq([...d.childNodes].map(n => n.nodeType + n.data), ['8?a b?', '3x', '8c', '8 d', '3y', '8 e ', '81']);
+});
+test('declared shadow trees', () => {
+  const h = declared, s = h.shadowRoot; eq([!!s, s?.mode, s?.innerHTML, h.innerHTML.trim(), h.querySelector('template')], [true, 'open', '<style>p{width:21px}</style><p><slot></slot></p>', '<b>x</b>', null], 'from the page'); eq([s.querySelector('p').offsetWidth, h.firstElementChild.assignedSlot === s.querySelector('slot')], [21, true], 'shown');
+  s.lastChild.className = 'w'; s.firstChild.append('.w{height:5px}'); eq(s.lastChild.offsetHeight, 5); s.lastChild.className = ''; eq(s.lastChild.offsetHeight > 5, true, 'class of a top element'); s.lastChild.className = 'w'; eq(s.lastChild.offsetHeight, 5, 'and back');
+  const t = h.attachShadow({ mode: 'open' }); eq([t === s, s.childNodes.length], [true, 0], 'taken over'); let e; try { h.attachShadow({ mode: 'open' }); } catch (x) { e = x.name; } eq(e, 'NotSupportedError', 'only once');
+  const d = document.createElement('div'), m = '<p><template shadowrootmode=closed shadowrootdelegatesfocus><i>1</i></template></p>'; d.innerHTML = m; eq([d.innerHTML.includes('template'), d.firstChild.shadowRoot], [true, null], 'innerHTML'); d.setHTMLUnsafe(m); eq([d.innerHTML, d.firstChild.shadowRoot], ['<p></p>', null], 'closed');
+  class X extends HTMLElement { constructor() { super(); this.i = this.attachInternals().shadowRoot; } } customElements.define('x-declared', X); d.setHTMLUnsafe('<x-declared><template shadowrootmode=closed shadowrootdelegatesfocus><i>1</i></template></x-declared>'); document.body.append(d); const r = d.firstChild.i; eq([r?.innerHTML, r?.mode, r?.delegatesFocus], ['<i>1</i>', 'closed', true], 'internals'); d.remove();
+  eq(Document.parseHTMLUnsafe(m).body.innerHTML + new DOMParser().parseFromString(m, 'text/html').body.innerHTML.length, '<p></p>' + m.replaceAll('=closed', '="closed"').replace('focus', 'focus=""').length, 'documents'); h.remove();
+});
+test('links', async () => {
+  const d = document.createElement('div'); document.body.append(d); const css = 'data:text/css,%23lk{width:33px}', seen = [];
+  d.innerHTML = '<b id=lk style="display:block"></b>'; const link = (rel, href) => { const l = document.createElement('link'); l.rel = rel; l.as = 'style'; l.href = href; const p = new Promise(r => { l.onload = () => r('load'); l.onerror = () => r('error'); }); d.append(l); return [l, p]; };
+  const [l, p] = link('preload', css); eq(await p, 'load', 'preload'); eq([l.sheet, lk.offsetWidth === 33], [null, false], 'only fetched');
+  const again = new Promise(r => l.onload = r); l.rel = 'stylesheet'; await again; eq([!!l.sheet, lk.offsetWidth], [true, 33], 'switched on'); eq(await link('stylesheet', css)[1], 'load', 'known sheet'); eq(await link('stylesheet', 'missing.css')[1], 'error', 'missing'); d.remove();
+});
+test('sockets', async () => {
+  const bad = (...a) => { try { new WebSocket(...a); return 'ok'; } catch (e) { return e.name; } }; eq([bad('ftp://a.test/'), bad('wss://'), bad('wss://a.test/', ['x', 'x']), bad('wss://a.test/', 'a b')].join(), 'SyntaxError,SyntaxError,SyntaxError,SyntaxError', 'addresses');
+  const w = new WebSocket('ws://127.0.0.1:1/x#y'), seen = []; eq(w.url + w.readyState + w.binaryType, 'ws://127.0.0.1:1/x0blob', 'fresh'); let e; try { w.send('a'); } catch (x) { e = x.name; } eq(e, 'InvalidStateError', 'send early'); try { w.close(1001); } catch (x) { e = x.name; } eq(e, 'InvalidAccessError', 'close code');
+  w.onerror = () => seen.push('error' + w.readyState); await new Promise(r => w.onclose = e => { seen.push(e.code, e.wasClean, w.readyState); r(); w.close(); }); eq(seen.join(), 'error3,1006,false,3', 'refused');
+  const b = document.createElement('table'); b.createTFoot(); b.createCaption(); b.deleteCaption(); eq(b.innerHTML, '<tfoot></tfoot>', 'table parts');
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<style>#bar::-webkit-scrollbar{display:none}</style><div id=bar></div><div id=bar2></div>'; eq(getComputedStyle(document.getElementById('bar')).scrollbarWidth + getComputedStyle(document.getElementById('bar2')).scrollbarWidth, 'noneauto', 'scrollbar'); d.remove();
+});
+test('scroll area', () => {
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<div style="overflow:auto;width:100px;height:40px;position:relative"><i style="position:absolute;top:50%;width:9px;height:30px;transform:translateY(-50%)"></i></div>'; const b = d.firstChild, i = b.firstChild;
+  eq(b.scrollHeight, 40, 'moved in'); i.style.transform = 'translateY(100px)'; eq(b.scrollHeight, 150, 'moved out'); i.style.transform = 'rotate(90deg)'; i.style.top = 0; i.style.width = '60px'; eq(b.scrollHeight, 45, 'turned'); d.remove();
+});
+test('frames', async () => {
+  const f = document.createElement('iframe'), got = []; f.style.cssText = 'width:120px;height:50px;border:0'; const h = e => { if (e.source === f.contentWindow) got.push(e); }; addEventListener('message', h);
+  f.srcdoc = `<p id=p>ic</p><script>parent.postMessage({ w: innerWidth, h: innerHeight, own: parent !== window && top !== self, o: origin }, '*'); addEventListener('message', e => { const d = e.data; e.source.postMessage([d.m.get('k').getTime(), d.a.length + d.b[1], d.self === d, d.u, Object.is(d.z, -0), d.e instanceof TypeError && d.e.message, d.n + 1n], '*'); });</`+`script>`;
+  const loaded = new Promise(r => f.onload = r); document.body.append(f); await loaded; await new Promise(r => setTimeout(r, 30)); eq([got[0]?.data, got[0]?.origin], [{ w: 120, h: 50, own: true, o: 'null' }, 'null'], 'hello');
+  const d = { m: new Map([['k', new Date(5)]]), a: [1, , 3], b: new Uint8Array([4, 9]), u: undefined, z: -0, e: new TypeError('t'), n: 6n }; d.self = d; f.contentWindow.postMessage(d, '*'); await new Promise(r => setTimeout(r, 60)); eq(String(got[1]?.data), '5,12,true,,true,t,7', 'values');
+  f.contentWindow.postMessage('no', 'https://other.test'); let e; try { f.contentWindow.postMessage(() => 1, '*'); } catch (x) { e = x.name; } eq(e, 'DataCloneError', 'functions'); await new Promise(r => setTimeout(r, 40)); eq(got.length, 2, 'target origin'); f.remove(); eq(f.contentWindow, null, 'removed');
+  const q = document.createElement('iframe'); q.sandbox = ''; q.srcdoc = '<script>parent.postMessage(1, "*")</'+'script>'; q.src = 'x'; let n = 0; const k = e => { if (e.source === q.contentWindow) n++; }; addEventListener('message', k); const done = new Promise(r => q.onload = r); document.body.append(q); await done; await new Promise(r => setTimeout(r, 40)); eq(n, 0, 'sandbox'); q.remove(); removeEventListener('message', h); removeEventListener('message', k);
+});
+test('local files', async () => {
+  const f = await fetch(location.href).then(() => 'read', e => e.name); eq(f, 'TypeError', 'fetch'); const x = new XMLHttpRequest, got = new Promise(r => { x.onload = () => r('read'); x.onerror = () => r('error'); }); x.open('GET', location.href); x.send(); eq(await got, 'error', 'xhr');
+  const c = document.createElement('canvas'), g = c.getContext('2d'), i = new Image; i.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/></svg>'; await i.decode(); g.drawImage(i, 0, 0); eq([...g.getImageData(1, 1, 1, 1).data], [255, 0, 0, 255], 'own pixels');
+  const o = new Image; o.src = 'missing.png'; Object.defineProperty(o, 'naturalWidth', { value: 4 }); Object.defineProperty(o, 'naturalHeight', { value: 4 }); g.drawImage(o, 0, 0); let e = 0; for (const k of [() => g.getImageData(0, 0, 1, 1), () => c.toDataURL(), () => c.toBlob(() => 0)]) try { k(); } catch (x) { e += x.name === 'SecurityError'; } eq(e, 3, 'pixels of others');
+  const d = document.createElement('canvas').getContext('2d'); d.drawImage(c, 0, 0); try { d.getImageData(0, 0, 1, 1); } catch (x) { e = x.name; } eq(e, 'SecurityError', 'passed on'); c.width = 5; eq(g.getImageData(0, 0, 1, 1).data.length, 4, 'emptied');
+});
+test('workers', async () => {
+  const url = s => URL.createObjectURL(new Blob([s], { type: 'text/javascript' })), lib = url('self.lib = 3');
+  const w = new Worker(url(`importScripts('${lib}'); onmessage = e => { if (e.data === 'bad') throw new Error('worker says no'); postMessage({ sum: e.data.reduce((a, b) => a + b) + lib, kind: [typeof window, typeof document, self instanceof WorkerGlobalScope, self.name, typeof fetch, typeof HTMLElement].join() }); }`), { name: 'n1' });
+  const next = t => new Promise(r => w.addEventListener(t, r, { once: true })); let p = next('message'); w.postMessage(new Uint8Array([1, 2, 4])); eq((await p).data, { sum: 10, kind: 'undefined,undefined,true,n1,function,undefined' }, 'answer');
+  p = next('error'); w.addEventListener('error', e => e.preventDefault(), { once: true }); w.postMessage('bad'); eq((await p).message.includes('worker says no'), true, 'error'); let after = 0; w.onmessage = () => after++; w.postMessage([1]); w.terminate(); await new Promise(r => setTimeout(r, 60)); eq(after, 0, 'terminated');
+  const m = new Worker('data:text/javascript,import("data:text/javascript,export default 8").then(m => postMessage(m.default))', { type: 'module' }); eq((await new Promise(r => m.onmessage = r)).data, 8, 'module'); m.terminate();
+  const q = new Worker('data:text/javascript,import n from "data:text/javascript,export default 5"; let all = ""; onmessage = e => { all += e.data * n + " "; if (e.data === 3) postMessage(all); }', { type: 'module' }); for (const x of [1, 2, 3]) q.postMessage(x); eq(await Promise.race([new Promise(r => q.onmessage = e => r(e.data)), new Promise(r => setTimeout(r, 3000, 'lost'))]), '5 10 15 ', 'messages before the module is there'); q.terminate();
+});
+test('history', () => {
+  const u = location.href; history.pushState({ a: 1 }, '', '#p'); eq(location.hash, '#p', 'push'); eq(history.state, { a: 1 }, 'state'); history.replaceState(null, '', u); eq(location.href, u, 'replace');
+});
+test('canvas', () => {
+  const c = document.createElement('canvas'); c.width = 20; c.height = 10; const g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 10, 10); g.save(); g.translate(10, 0); g.fillStyle = 'rgba(0,0,255,1)'; g.beginPath(); g.rect(0, 0, 10, 10); g.fill(); g.restore();
+  eq([...g.getImageData(5, 5, 1, 1).data, ...g.getImageData(15, 5, 1, 1).data], [255, 0, 0, 255, 0, 0, 255, 255], 'pixels'); eq(g.measureText('abc').width > 5, true, 'measure'); eq(c.toDataURL().slice(0, 22), 'data:image/png;base64,', 'dataURL');
+});
+test('changes of looks', () => {
+  const s = document.createElement('style'); s.textContent = '.lk::before{content:"x";color:#111}.lk.on{color:#f00}.lk.on::before{color:#00f}.lk{transform:translateY(0);opacity:.5}.lk.far{transform:translateY(70px)}'; document.head.append(s);
+  const d = document.createElement('div'); d.style.cssText = 'overflow:auto;width:100px;height:40px'; d.innerHTML = '<ul class=lk><li>a <a href=#>b</a><div>c</div>d</li></ul>'; document.body.append(d); const l = d.firstChild, h = d.scrollHeight, y = l.getBoundingClientRect().y, w = l.offsetWidth;
+  l.classList.add('on'); eq([d.scrollHeight, getComputedStyle(l.querySelector('div')).color], [h, 'rgb(255, 0, 0)'], 'colours'); l.classList.add('far'); eq([l.getBoundingClientRect().y - y, d.scrollHeight - h], [70, 54], 'moved, but not the margin below');
+  l.style.borderRadius = '4px'; l.style.background = '#eee'; eq(l.getBoundingClientRect().y - y, 70, 'background'); l.style.paddingLeft = '1px'; eq(l.firstChild.offsetWidth, w - 1, 'size'); l.style.opacity = 1; l.style.transform = 'none'; eq(l.getBoundingClientRect().y, y, 'none'); d.remove(); s.remove();
+});
+test('order across containers', () => {
+  const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:0;top:0;width:100px;height:100px;z-index:99'; document.body.append(d); const at = () => document.elementFromPoint(50, 50)?.id;
+  const box = 'position:absolute;inset:0;'; d.innerHTML = `<div style="isolation:isolate;display:flex;height:100px"><div id=under style="${box}z-index:0"></div><div id=over style="z-index:1;width:100px"></div></div>`; eq(at(), 'over', 'belongs to the context');
+  d.innerHTML = `<div style="isolation:isolate"><div style="isolation:isolate"><div id=a style="${box}z-index:5"></div></div><div id=b style="${box}"></div></div><div id=c style="${box}"></div>`; eq(at(), 'c', 'order'); d.lastChild.remove(); eq(at(), 'b', 'nested');
+  d.innerHTML = `<div style="height:0;overflow:hidden"><div style="isolation:isolate"><div id=e style="${box}"></div></div></div>`; eq(at(), 'e', 'outside of the clip');
+  d.innerHTML = `<div id=f style="height:100px"></div><div style="opacity:0"><div id=g style="${box}"></div></div>`; eq(at(), 'g', 'transparent'); d.remove();
+});
+test('computed names', () => { const c = getComputedStyle(document.body), l = [...c]; eq([l.length > 150, l.includes('display'), l.includes('margin'), c.item(0) === l[0], c.getPropertyValue(l[l.indexOf('display')])], [true, true, false, true, 'block'], 'list'); });
+test('replaced methods', () => {
+  const e = document.createElement('a'), set = Element.prototype.setAttribute; let n = 0; Element.prototype.setAttribute = function (k, v) { n++; this.id = 'x'; set.call(this, k, v); }; e.href = 'q'; e.hidden = true; e.hidden = false; Element.prototype.setAttribute = set; eq([n, e.getAttribute('href'), e.id, e.hasAttribute('hidden')], [0, 'q', '', false], 'not used by properties');
+});
+test('markup of raw text', () => {
+  const s = document.createElement('script'); s.innerHTML = 'window.rawText = "<b>&amp;</b>" + (1<2)'; document.head.append(s); eq([window.rawText, s.childNodes.length], ['<b>&amp;</b>true', 1], 'script'); s.remove();
+  const c = document.createElement('style'); c.innerHTML = 'a>b{}'; const t = document.createElement('textarea'); t.innerHTML = '<i>&lt;'; eq([c.textContent, t.value, t.children.length], ['a>b{}', '<i><', 0], 'others');
+  const e = document.createEvent('UIEvent'); e.initUIEvent('resize', true, false, window, 0); eq([e.type, e.view === window], ['resize', true], 'initUIEvent');
+});
+test('rules of linked sheets', async () => {
+  const add = href => new Promise(r => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.onload = l.onerror = () => r(l); l.href = href; document.head.append(l); });
+  const css = URL.createObjectURL(new Blob(['.lk{width:7px}.lk{height:9px;background:url("a (1).png")}.lk{top:3px}'], { type: 'text/css' })), l = await add(css), d = document.createElement('div'); d.className = 'lk'; document.body.append(d); const g = k => getComputedStyle(d)[k];
+  eq([g('width'), g('height'), g('top')], ['7px', '9px', '3px'], 'bracket in an address');
+  const x = await add('data:text/css,.lk{left:2px}'); let e; try { x.sheet.cssRules; } catch (q) { e = q.name; } eq([g('left'), e], ['2px', 'SecurityError'], 'of others'); x.sheet.disabled = true; eq(g('left'), 'auto', 'disabled'); x.sheet.disabled = false; eq(g('left'), '2px', 'enabled');
+  l.remove(); x.remove(); d.remove();
+});
+test('choice of a select changes with its options', () => {
+  const f = document.createElement('form'); document.body.append(f);
+  const S = (html, attrs = '') => { f.innerHTML = `<select name=s ${attrs}>${html}</select>`; return f.firstChild; };
+  const st = s => s.selectedIndex + '/' + s.value + '/' + [...s.options].map(o => +o.selected).join('') + '/' + [...s.options].map(o => +o.matches(':checked')).join('');
+  const is = (s, want, what) => { const [a, b, c, d] = st(s).split('/'); eq(a + '/' + b + '/' + c, want, what); eq(d, c, what + ' :checked'); };
+  let s = S('<option value="">Choose<option>B'); s.options[0].disabled = true; is(s, '0//10', 'disabled later');
+  s = S('<optgroup label=x><option>1<option>2</optgroup><option>3'); s.firstChild.disabled = true; is(s, '0/1/100', 'group disabled later');
+  s = S('<option>A<option>B'); s.size = 5; is(s, '0/A/10', 'size'); s.size = 1; s.multiple = true; is(s, '0/A/10', 'multiple'); s.options[1].selected = true; is(s, '0/A/11', 'two');
+  eq(new FormData(f).getAll('s').join(), 'A,B', 'both are sent'); s.multiple = false; is(s, '0/A/10', 'first of them stays');
+  s = S('<option>A<option>B'); s.value = 'B'; s.add(new Option('N', 'n', true, true)); is(s, '2/n/001', 'new Option selected');
+  const m = new Option('M', 'm'); m.selected = true; s.value = 'B'; s.add(m); is(s, '3/m/0001', 'selected, then added'); f.reset(); is(s, '2/n/0010', 'reset');
+  eq([new Option('a', 'a', true).selected, new Option('a', 'a', true).defaultSelected, new Option('a', 'a', false, true).selected].join(), 'false,true,true', 'Option()');
+  s = S('<option>A<option selected>B<option>C'); s.value = 'C'; s.options[2].remove(); is(s, '0/A/10', 'choice removed');
+  s = S('<option>A<option selected>B<option>C'); s.options[1].selected = false; is(s, '0/A/100', 'given up'); s.selectedIndex = -1; is(s, '-1//000', 'nothing');
+  is(s.cloneNode(true), '1/B/010', 'clone'); s.add(new Option('Q')); is(s, '0/A/1000', 'added after nothing');
+  s = S('<option>C<option>A<option>B'); [...s.options].sort((a, b) => a.text < b.text ? -1 : 1).forEach(o => s.append(o)); is(s, '2/C/001', 'sorting keeps the choice');
+  s.prepend(new Option('0')); is(s, '3/C/0001', 'one more before it'); s.innerHTML = '<option>x<option selected>y<option disabled selected>z'; is(s, '2/z/001', 'innerHTML'); s.innerHTML = ''; is(s, '-1//', 'empty');
+  s = S('<option>A<option>B'); s.options[1].setAttribute('selected', ''); is(s, '1/B/01', 'attribute'); s.options[1].removeAttribute('selected'); is(s, '0/A/10', 'without it');
+  s.value = 'A'; s.options[0].removeAttribute('selected'); s.options[1].selected = true; s.options[0].setAttribute('selected', ''); is(s, '1/B/01', 'script counts more');
+  s = S('<option>A<option selected>B', 'size=4'); is(s, '1/B/01', 'list box'); s.options[1].selected = false; is(s, '-1//00', 'list box without choice'); s = S('<option>A', 'size=4'); is(s, '-1//0', 'list box at first');
+  s = S('<option>A<option>B'); s.selectedIndex = -1; s.options[0].text = 'C'; s.options[1].textContent = ''; is(s, '-1//00', 'new text is no new option');
+  s = S('<option value="">Pick'); for (const x of 'AB') s.insertAdjacentHTML('beforeend', `<option>${x}`); is(s, '0//100', 'markup added to a list'); s.value = 'B'; s.insertAdjacentHTML('afterbegin', '<option>Z'); is(s, '3/B/0001', 'markup before the choice');
+  s = S('', 'multiple'); s.innerHTML = '<option>A<option>B'; is(s, '-1//00', 'markup, many'); s.innerHTML = '<option selected>A<option selected>B<option>C'; is(s, '0/A/110', 'markup, two chosen'); s = S('', 'size=4'); s.innerHTML = '<option>A<option>B'; is(s, '-1//00', 'markup, list box'); eq(s.hasAttribute('multiple'), false, 'nothing left');
+  { const u = S('<option>A<option>B'), v = document.createElement('select'); v.append(new Option('V')); let e = ''; try { v.add(new Option('n'), u.options[1]); } catch (x) { e = x.name; } is(u, '0/A/10', 'option of another list'); eq([e, v.length], ['NotFoundError', 1], 'add before a stranger'); u.innerHTML = '<optgroup><option>G</optgroup>'; u.add(new Option('n'), u.options[0]); eq(u.innerHTML, '<optgroup><option>n</option><option>G</option></optgroup>', 'add into a group'); }
+  s = document.createElement('select'); s.append(document.createElement('div')); s.firstChild.innerHTML = '<option>A</option><b><option selected>B</option></b>'; is(s, '1/B/01', 'inside of other elements'); s.firstChild.lastChild.textContent = ''; is(s, '0/A/1', 'and removed there');
+  s = S('<option value="">-</option><option>A</option>'); s.required = true; s.options[0].disabled = true; is(s, '0//10', 'keeps what gets disabled'); eq(s.validity.valid, false, 'and is still required'); s.size = 5; is(s, '0//10', 'more room'); s.multiple = true; is(s, '0//10', 'more choice');
+  s = S('<option>A<option>B<option>C'); s.value = 'nope'; is(s.cloneNode(true), '0/A/100', 'a copy chooses by itself'); s.options[2].setAttribute('selected', ''); is(s, '2/C/001', 'the attribute after nothing');
+  s = S('<option>A<option>B'); const o = s.options, before = o.length; s.length = 4; eq([before, o.length, o === s.options, s.length], [2, 4, true, 4], 'grows'); s.length = 1; eq([o.length, o[0].text, o[1]], [1, 'A', undefined], 'shrinks'); s.add(new Option('Z'), 0); is(s, '1/A/01', 'added in front');
+  s = document.createElement('option'); s.innerHTML = '<option>x</option>'; const h = document.createElement('h1'); h.innerHTML = '<h2>a</h2>b'; eq([s.children.length, h.innerHTML], [1, '<h2>a</h2>b'], 'the context element stays open');
+  s = document.createElement('select'); s.append(new Option('A'), new Option('B')); is(s, '0/A/10', 'made by script'); s.options[0].remove(); is(s, '0/B/1', 'and removed');
+  s = S('<option selected>A<option>B<option selected>C', 'multiple'); eq(new FormData(f).getAll('s').join(), 'A,C', 'multiple'); s.selectedIndex = 1; is(s, '1/B/010', 'multiple by index'); f.reset(); is(s, '0/A/101', 'multiple reset');
+  f.remove();
+});
+test('choice of a select', () => {
+  const d = document.createElement('div'); document.body.append(d); const make = s => { d.innerHTML = s; return d.querySelector('select'); }, now = s => [s.selectedIndex, s.value];
+  let s = make('<select><option disabled>a<option>b<option>c</select>'); eq(now(s), [1, 'b'], 'first enabled'); s = make('<select><optgroup disabled><option>a</optgroup><option>b</select>'); eq(now(s), [1, 'b'], 'after a group');
+  eq(now(make('<select><option selected>a<option selected>b<option>c</select>')), [1, 'b'], 'last one counts'); eq(now(make('<select multiple><option>a</select>')), [-1, ''], 'multiple'); eq(now(make('<select size=3><option>a</select>')), [-1, ''], 'box'); eq(now(make('<select><option disabled>a</select>')), [-1, ''], 'nothing to choose');
+  s = make('<select><option>a<option selected>b</select>'); s.selectedIndex = -1; eq(now(s), [-1, ''], 'cleared'); s.value = 'a'; eq(now(s), [0, 'a'], 'chosen again'); s.value = 'none'; eq(now(s), [-1, ''], 'unknown'); s.add(new Option('c')); eq(s.selectedIndex >= 0, true, 'new option'); s = make('<select><option>a<option>b</select>'); s.value = 'b'; s.options[1].remove(); eq(now(s), [0, 'a'], 'removed');
+  d.innerHTML = '<form><select name=x><option selected disabled value=no>-<option>a</select><select name=y><option disabled>-<option>b</select><select name=z multiple><option>c</select></form>'; eq([...new FormData(d.firstChild)], [['y', 'b']], 'form data'); s = d.querySelector('select[name=y]'); s.selectedIndex = -1; eq([...new FormData(d.firstChild)], [], 'cleared in a form'); d.firstChild.reset(); eq(s.value, 'b', 'reset'); d.remove();
+});
+test('values that are not CSS', () => {
+  const d = document.createElement('div'); document.body.append(d); const s = d.style, c = getComputedStyle(d);
+  s.cssText = 'border:2px solid red;border:3px yamuk green;width:9px;width:foo;display:flex;display:-ms-flexbox;--x:a (b);outline:1px solid blue'; eq(s.cssText, 'border: 2px solid red; width: 9px; display: flex; --x: a (b); outline: 1px solid blue;', 'cssText');
+  for (const [p, v] of [['border', 'foo'], ['background', 'red blue'], ['transform', 'rotate(3)'], ['display', 'flexx'], ['flex', '1 2 3 4'], ['cursor', 'hand'], ['zIndex', '1.5'], ['opacity', 'x'], ['boxShadow', '1px']]) { const old = s[p]; s[p] = v; eq(s[p], old, p); }
+  s.background = 'url(a.png)no-repeat'; s.backgroundSize = 'cover'; eq([s.background, c.borderTopWidth, c.width], ['url(a.png)no-repeat', '2px', '9px'], 'good ones'); s.setProperty('cursor', 'pointer'); s.setProperty('cursor', 'finger'); eq(c.cursor, 'pointer', 'setProperty');
+  const q = l => l.map(x => +(typeof x == 'string' ? CSS.supports(x) : CSS.supports(...x))).join('');
+  eq(q(['display:grid', 'display:foo', ['color', 'red'], ['color', 'foo'], ['WIDTH', '1PX'], ['width', '1'], ['width', 'var(--x)'], ['grid-template-columns', 'subgrid'], '(color:red) and (color:foo)', '(color:foo) or (top:1px)', 'not (display:foo)', ['--x', 'a']]), '101010100111', 'supports');
+  d.innerHTML = '<style>@supports (display:grid){#sq{top:1px}}@supports (display:foo){#sq{top:2px}}@supports not (color:foo){#sq{left:3px}}</style><p id=sq>'; eq([getComputedStyle(sq).top, getComputedStyle(sq).left], ['1px', '3px'], '@supports');
+  d.innerHTML = '<input type=checkbox style="padding:9px;border:3px solid;width:20px"><input type=checkbox style="padding:9px;border:3px solid;appearance:none">'; eq([...d.children].map(i => getComputedStyle(i).paddingLeft + getComputedStyle(i).borderLeftWidth), ['0px0px', '9px3px'], 'check boxes'); d.remove();
+});
+test('capital letters of Turkish', () => {
+  const d = document.createElement('div'); document.body.append(d); d.style.cssText = 'font:40px Segoe UI;text-transform:uppercase'; d.innerHTML = '<span>iiii</span><br><span>İİİİ</span><br><span lang=tr>iiii</span>'; const w = i => d.querySelectorAll('span')[i].offsetWidth;
+  const text = s => { d.innerHTML = s; const r = document.createRange(); r.selectNodeContents(d); return d.offsetWidth && d.firstElementChild.offsetHeight; };
+  eq(w(2), w(1), 'like the letter with a dot'); const h = d.innerHTML; d.lang = 'tr-TR'; eq(w(0), w(1), 'after a change'); d.lang = 'en'; const n = w(0); d.lang = ''; eq(w(0), n, 'and back'); eq(text(h) > 0, true, 'again'); d.remove();
+});
+test('document.write before there is a body', async () => {
+  const f = document.createElement('iframe'), got = new Promise(r => addEventListener('message', function g(e) { if (e.source === f.contentWindow) { removeEventListener('message', g); r(e.data); } }));
+  f.srcdoc = '<!DOCTYPE html><html><head><title>t</title><script>document.write("<link rel=x><p id=a>a</p><b>b</b>")<\/script><meta name=m></head><body><i>c</i><script>document.write("<u>d</u>"); const n = document.head.children.length; document.querySelectorAll("script").forEach(s => s.remove()); parent.postMessage(n + "|" + document.body.innerHTML, "*")<\/script>'.replaceAll('<\\/', '</'); document.body.append(f);
+  eq(await got, '4|<p id="a">a</p><b>b</b><i>c</i><u>d</u>', 'order'); f.remove();
+});
+test('document.write from several scripts of the head', async () => {
+  const run = head => { const f = document.createElement('iframe'), got = new Promise(r => addEventListener('message', function g(e) { if (e.source === f.contentWindow) { removeEventListener('message', g); f.remove(); r(e.data); } })); f.srcdoc = head + ('<body>z<script>document.write("!"); parent.postMessage(document.body.textContent.replace(/[^\\da-z!]|script|documentwrite/g, "") + "|" + [...document.body.querySelectorAll("b")].map(b => b.textContent).join(""), "*")<\/script>').replaceAll('<\\/', '</'); document.body.append(f); return got; };
+  const w = s => `<script>document.write(${JSON.stringify(s).replaceAll('</', '<\\/')})<\/script>`;
+  eq((await run('<head>' + w('<b>1</b>') + w('<meta name=q><b>2</b>') + '<title>t</title>' + w('<b>3</b><b>4</b>') + '</head>')).split('|')[1], '1234', 'one after the other'); eq((await run('<head>' + w(w('<b>1</b>') + '<b>2</b>') + w('<b>3</b>') + '</head>')).split('|')[1], '123', 'a script that writes a script');
+  eq((await run('<head><script>document.write("<b>1</b>"); document.write("<b>2</b>"); document.write("<script>document.write(\'<b>3</b>\')</" + "script>"); document.write("<b>4</b>")</' + 'script>' + w('<b>5</b>') + '</head>')).split('|')[1], '12345', 'several times');
+  eq([...new TextDecoder('latin1').decode(new Uint8Array([255, 254, 65, 0]))].map(c => c.charCodeAt()), [255, 254, 65, 0], 'marks of other encodings');
+});
+test('old names of breaks', () => {
+  const d = document.createElement('div'); d.style.pageBreakBefore = 'always'; d.style.setProperty('-webkit-column-break-after', 'always'); eq([d.style.length, CSS.supports('page-break-after', 'always'), CSS.supports('break-after', 'always'), CSS.supports('color', 'rgb(abs() 0 0)')], [2, true, false, false], 'always');
+  document.body.append(d); d.style.strokeDashoffset = NaN; eq([d.getAttribute('style').includes('NaN'), CSS.supports('font-family', 'Font Awesome\\ 5 Free')], [false, true], 'others'); d.remove();
+});
+test('numbers that are none', () => {
+  const d = document.createElement('div'); document.body.append(d); const s = d.style, c = getComputedStyle(d); s.cssText = 'opacity:.5;width:7px;transform:rotate(9deg);line-height:3;flex-grow:2;font-weight:700';
+  for (const [p, l] of [['opacity', ['NaN', 'inf', 'infinity', '-inf', 'NaN%']], ['width', ['NaNpx', 'infpx', 'calc(NaN)']], ['transform', ['rotate(NaNdeg)', 'rotate(infturn)', 'scale(NaN)']], ['lineHeight', ['nan', 'inf']], ['flexGrow', ['inf', 'NaN']], ['fontWeight', ['nan', 'infinity']], ['background', ['conic-gradient(red NaNdeg,blue)', 'linear-gradient(NaNdeg,red,blue)', 'rgb(NaN,0,0)']], ['transition', ['all NaNs', 'all infs']], ['filter', ['blur(NaNpx)', 'brightness(NaN)']]]) for (const v of l) { const old = c[p]; s[p] = v; eq(c[p], old, p + ' ' + v); }
+  s.width = 'calc(0px / 0)'; eq(c.width, '0px', 'nothing by nothing'); s.width = '9px'; s.maxWidth = '50px'; s.width = 'calc(10px / 0)'; eq(d.offsetWidth, 50, 'something by nothing'); s.width = '1e99px'; eq(d.offsetWidth, 50, 'huge'); s.width = 'calc(1e30px * 1e30 - 1e30px * 1e30)'; eq(d.offsetWidth <= 50, true, 'beyond'); d.remove();
+});
+test('columns', () => {
+  const d = document.createElement('div'), $ = i => document.getElementById(i); document.body.append(d);
+  d.innerHTML = '<table id=mt><caption>c</caption><tr><td>x</table><ul><li id=mi>x</ul>'; eq([$('mt').getClientRects().length, $('mi').getClientRects().length], [1, 1], 'whole boxes'); d.innerHTML = `<style>#mc{width:320px;columns:3;column-gap:10px;font:16px/20px Arial} #mc p{margin:0}</style><div id=mc><p id=mp>${'<a href="#x">word</a><br>'.repeat(8)}<a id=ml href="#y">last</a></p></div><div id=mn>next</div>`;
+  const o = $('mc').getBoundingClientRect(), r = e => { const b = e.getBoundingClientRect(); return [b.left - o.left, b.top - o.top, b.width, b.height].map(Math.round); }, c = getComputedStyle($('mc'));
+  eq([$('mc').offsetHeight, r($('mn'))[1], r($('mp'))], [60, 60, [0, 0, 320, 60]], 'three columns'); eq([r($('ml')).slice(0, 2), document.elementFromPoint(o.left + 225, o.top + 50).id], [[220, 41], 'ml'], 'last link'); eq($('mp').getClientRects().length, 3, 'one rectangle for each piece');
+  eq([c.columnCount, c.columnWidth, c.columnGap, c.columnFill], ['3', 'auto', '10px', 'balance'], 'computed values');
+  $('mc').style.columns = '2'; eq([$('mc').offsetHeight, r($('ml')).slice(0, 2)], [100, [165, 61]], 'two columns'); $('ml').previousSibling.remove(); $('ml').remove(); eq([$('mc').offsetHeight, r($('mn'))[1]], [80, 80], 'without the last line');
+  $('mc').style.cssText = 'columns:auto'; eq([$('mc').offsetHeight, $('mp').getClientRects().length], [160, 1], 'no columns'); eq([$('mp').querySelector('a').getClientRects().length, (() => { $('mp').innerHTML = '<b id=mb>one<br>two<br>three</b>'; return [...$('mb').getClientRects()].map(b => Math.round(b.top - o.top)); })()], [1, [1, 21, 41]], 'one rectangle for each line'); $('mp').innerHTML = 'x<br>'.repeat(7); $('mc').style.cssText = 'column-rule:2px solid red;column-width:100px'; eq([c.columnRuleWidth, c.columnRuleStyle, c.columnRuleColor, $('mc').offsetHeight], ['2px', 'solid', 'rgb(255, 0, 0)', 60], 'width and rule'); d.remove();
+});
+test('tables take over the text of the page', () => {
+  const d = document.createElement('div'); d.innerHTML = '<div style="font:italic bold 20px/30px Arial;text-align:right;white-space:nowrap"><table><tr><td>a</table></div>'; document.body.append(d); const s = getComputedStyle(d.querySelector('td'));
+  eq([s.fontSize, s.fontStyle, s.fontWeight, s.lineHeight, s.textAlign, s.whiteSpace, d.querySelector('td').offsetHeight], ['20px', 'italic', '700', '30px', 'right', 'nowrap', 32], 'with a document type'); d.remove();
+});
+test('sticky parts of tables', () => {
+  const d = document.createElement('div'), $ = i => document.getElementById(i); document.body.append(d); const to = (e, s) => Math.round(e.getBoundingClientRect()[s] - $('sbox').getBoundingClientRect()[s]), at = e => to(e, 'top'), left = e => to(e, 'left');
+  const rows = '<tr><td class=a>x<td class=b>y'.repeat(30);
+  const make = css => { d.innerHTML = `<style>#sbox{height:100px;width:90px;overflow:auto;font:16px/20px Arial} #sbox table{font:16px/20px Arial;border-spacing:0;width:200px} #sbox td,#sbox th{padding:0} ${css}</style><div id=sbox><table id=stab><thead id=shead><tr id=shr><th id=sth>A<th>B<tbody id=sbod>${rows}<tfoot id=sfoot><tr><td id=fc>C<td>D</table><div style="height:400px"></div></div>`; return $('sbox'); };
+  for (const [css, who] of [['#shead{position:sticky;top:0}', 'shead'], ['#shr{position:sticky;top:0}', 'shr'], ['#sbox th{position:sticky;top:0}', 'sth']]) {
+    const box = make(css), e = $(who); eq(at(e), 0, who + ' at first'); box.scrollTop = 300; eq([at(e), e.offsetHeight], [0, 20], who + ' scrolled');
+    const b = box.getBoundingClientRect(), hit = document.elementFromPoint(b.left + 5, b.top + 5); eq([hit.id, document.elementFromPoint(b.left + 5, b.top + 25).className], ['sth', 'a'], who + ' is painted');
+    box.scrollTop = 630; eq([at(e), at(stab)], [-10, -630], who + ' leaves with the table');
+  }
+  let box = make('#sfoot{position:sticky;bottom:5px} #sbox .a{position:sticky;left:3px}'); eq(at(sfoot), 75, 'foot'); box.scrollLeft = 50; eq([left(stab), left(sbod.rows[2].cells[0]), left(sbod.rows[2].cells[1]) + 50 === sbod.rows[2].cells[0].offsetWidth], [-50, 3, true], 'first column');
+  box = make('#sth{position:sticky;top:10px;margin:9px}'); box.scrollTop = 100; eq(at(sth), 10, 'offset'); box.style.overflow = 'visible'; eq(at(sth), 0, 'not without scrolling');
+  d.innerHTML = '<div id=sbox style="height:100px;overflow:auto;padding:7px 0"><p id=st style="position:sticky;top:2px;margin:0;height:20px"></p><div style="height:900px"></div></div>'; box = $('sbox'); box.scrollTop = 600; eq(at(st), 9, 'as long as there is something to scroll');
+  d.innerHTML = '<table cellpadding=7 border=1><td>a</table>'; eq([getComputedStyle(d.querySelector('td')).paddingTop, getComputedStyle(d.querySelector('td')).borderTopWidth], ['7px', '1px'], 'cells ask their table'); d.remove();
+});
+test('the room of scrolled contents', () => {
+  const d = document.createElement('div'); document.body.append(d); const s = (css, html) => { d.innerHTML = `<div style="font:10px/20px Arial;width:100px;${css}">${html}</div>`; const e = d.firstChild; e.scrollTop = e.scrollLeft = 9999; return [e.clientWidth, e.scrollWidth, e.clientHeight, e.scrollHeight, e.scrollLeft, e.scrollTop]; };
+  const box = (w, h, more = '') => `<div style="width:${w}px;height:${h}px;${more}"></div>`;
+  eq(s('border:3px solid;height:50px', 'a'), [100, 100, 50, 50, 0, 0], 'nothing overflows'); eq(s('border:3px solid;height:50px;overflow:auto', 'a'), [100, 100, 50, 50, 0, 0], 'nothing to scroll');
+  eq(s('border:3px solid;height:50px;padding:10px;overflow:auto', box(100, 300)), [120, 120, 70, 320, 0, 250], 'padding behind the contents'); eq(s('height:50px;padding:4px;overflow:hidden', 'a<br>b<br>c<br>d'), [108, 108, 58, 88, 0, 30], 'lines');
+  eq(s('height:50px;overflow:auto', box(100, 80, 'margin-bottom:20px')), [100, 100, 50, 100, 0, 50], 'margin behind the contents'); eq(s('border:3px solid;height:50px;overflow:scroll', box(300, 20)), [100, 300, 50, 50, 200, 0], 'to the side');
+  eq(s('border:3px solid;height:50px;padding:10px;overflow:auto;position:relative', '<i style="position:absolute;top:200px;left:0;height:20px;width:10px"></i>'), [120, 120, 70, 220, 0, 150], 'out of the flow'); eq(s('border:3px solid;height:50px', box(90, 80)), [100, 100, 50, 80, 0, 0], 'visible overflow');
+  eq(s('border:3px solid;height:50px', box(102, 52)), [100, 102, 50, 52, 0, 0], 'into the border'); const six = box(40, 40, 'flex:none').repeat(6);
+  for (const [css, w, h] of [['display:flex;flex-direction:column', 120, 260], ['display:grid', 120, 260], ['display:flex', 260, 70], ['display:flex;flex-wrap:wrap', 120, 140], ['display:grid;grid-auto-flow:column', 260, 70]]) eq(s('height:50px;padding:10px;overflow:auto;' + css, six).slice(0, 4), [120, w, 70, h], css);
+  eq(s('padding:10px;overflow:auto', box(200, 9)).slice(0, 2), [120, 220], 'padding at the side'); eq(s('padding:10px;overflow:auto;white-space:pre-wrap', 'aaaa aaaa aaaa aaaa aaaa               ').slice(0, 2), [120, 120], 'spaces at the end');
+  d.innerHTML = '<textarea style="font:10px/20px Arial;padding:3px;border:0;height:0"></textarea>'; eq(['', 'a', 'a\n', 'a\nb', 'a\nb\n\n'].map(v => { d.firstChild.value = v; return d.firstChild.scrollHeight; }), [26, 26, 46, 46, 86], 'the line behind the last break'); d.remove();
+});
+test('all and the colour', () => {
+  const d = document.createElement('div'); d.innerHTML = '<style>.ac_r{all:unset;color:rgb(1,2,3);font-size:20px} .ac_h{all:initial;color:rgb(4,5,6);font:21px a} .ac_l{color:red;font-size:9px;all:inherit} .ac_i{color:rgb(7,8,9)!important;all:unset}</style><div style="color:rgb(9,9,9);font-size:30px"><button class=ac_r></button><b class=ac_h></b><b class=ac_l></b><b class=ac_i></b><b class=ac_r style="color:rgb(3,2,1)"></b></div>'; document.body.append(d);
+  eq([...d.lastChild.children].map(e => { const s = getComputedStyle(e); return s.color + s.fontSize; }), ['rgb(1, 2, 3)20px', 'rgb(4, 5, 6)21px', 'rgb(9, 9, 9)30px', 'rgb(7, 8, 9)30px', 'rgb(3, 2, 1)20px'], 'the colour and size beside it stay'); d.remove();
+});
+test('calculated numbers and names with capitals', () => {
+  const d = document.createElement('div'); document.body.append(d); const s = getComputedStyle(d), v = (p, x, q = p) => { d.style.cssText = ''; d.style.setProperty(p, x); return s.getPropertyValue(q); };
+  eq(['cos(atan(1))', 'sin(asin(.5))', 'tan(atan(1))', 'sin(atan2(1,1))', 'cos(60deg)', 'sin(cos(90deg))', 'sin(calc(90deg/3))'].map(x => Math.round(parseFloat(v('width', `calc(1000px*${x})`)))), [707, 500, 1000, 707, 500, 0, 500], 'angles');
+  eq([v('aspect-ratio', 'calc(16/8)'), v('columns', 'calc(1 + 1)', 'column-count'), v('opacity', 'calc(50%)'), v('opacity', 'calc(50% + 1px)'), v('font-stretch', 'calc(75%)'), v('-webkit-line-clamp', 'calc(2)'), v('flex-grow', 'calc(-1)'), v('column-count', 'calc(-2)'), v('orphans', 'calc(0)'), v('flex-grow', '-1'), v('column-count', '-2')], ['2 / 1', '2', '0.5', '1', '75%', '2', '0', '1', '1', '0', 'auto'], 'counts');
+  d.innerHTML = '<style>.cn div{column-count:4;column-count:calc(2*sign(1em - 20px))}</style><div class=cn><div style="font-size:10px"></div><div style="font-size:30px"></div></div>'; eq([...d.querySelectorAll('.cn div')].map(e => getComputedStyle(e).columnCount), ['1', '2'], 'right for all or for none');
+  eq([v('animation', 'Kx 1S Ease-In BOTH', 'animation-name'), v('animation', 'Kx 1S Ease-In BOTH', 'animation-fill-mode'), v('animation', 'Kx 1S Ease-In BOTH', 'animation-duration')], ['Kx', 'both', '1s'], 'names'); d.remove();
+});
+test('grids as wide as their contents', () => {
+  const d = document.createElement('div'); d.style.cssText = 'display:inline-grid;gap:10px'; document.body.append(d);
+  const w = (c, ...a) => { d.style.gridTemplateColumns = c; d.innerHTML = a.map(x => `<p style="margin:0"><b style="display:inline-block;width:${x}px;height:1px"></b></p>`).join(''); return [d.offsetWidth, ...[...d.children].map(e => e.offsetWidth)]; };
+  eq([w('auto auto', 30, 50), w('1fr 1fr', 30, 50), w('1fr 2fr', 30, 50), w('minmax(0,1fr) minmax(0,1fr)', 30, 50), w('1fr 20px', 30, 20), w('fit-content(20px) auto', 30, 50)], [[90, 30, 50], [110, 50, 50], [100, 30, 60], [110, 50, 50], [60, 30, 20], [90, 30, 50]], 'widths'); d.remove();
+});
+test('tracks of grids', () => {
+  // The numbers are those of another browser: size of the grid, then place and size of its items.
+  const t = (css, h) => { const d = document.createElement('div'); d.style.cssText = 'display:grid;width:200px;font:16px/20px Arial;' + css; d.innerHTML = h; document.body.append(d); const r = d.offsetWidth + 'x' + d.offsetHeight + ':' + [...d.children].map(e => e.offsetLeft - d.offsetLeft + ',' + (e.offsetTop - d.offsetTop) + '+' + e.offsetWidth + 'x' + e.offsetHeight); d.remove(); return r; };
+  const p = '<p style="margin:0;height:40px">x</p>', o = `<div style="overflow:hidden">${p}</div>`, v = `<div>${p}</div>`, a = '<div>a</div>', s = `<div style="grid-row:span 2">${p}</div>`;
+  const R = { o: ['', o], v: ['', v], m: ['', o.replace('hidden', 'hidden;min-height:10px')], 100: ['height:100px', o + v], span: ['', s + a], span100: ['height:100px', s + a], big100: ['height:100px', a + '<div style="overflow:hidden"><p style="margin:0;height:300px"></p></div>'] };
+  const b = (w, st = '') => `<div style="${st}"><b style="display:inline-block;height:9px;width:${w}px"></b><b style="display:inline-block;height:9px;width:${w / 2}px"></b></div>`, S = 'grid-column:span 2', H = 'overflow:hidden;';
+  const C = { span: b(200, S), 'span+2': b(200, S) + b(30) + b(50), 2: b(30) + b(50), hidden: b(200, H + S) + b(30, H) + b(50, H), minw: b(200, 'min-width:40px;' + S) + b(70, 'min-width:0') + b(80, 'min-width:20px') };
+  const at = k => k.lastIndexOf(' '), f = k => R[k.slice(at(k) + 1)], rows = [['0fr o', '200x0:0,0+200x0'], ['0fr m', '200x10:0,0+200x10'], ['1fr 1fr o', '200x80:0,0+200x40'], ['.5fr o', '200x20:0,0+200x10'], ['.5fr span', '200x40:0,0+200x15,0,15+200x25'], ['auto 0fr big100', '200x100:0,0+200x100,0,100+200x0'], ['1fr auto 100', '200x100:0,0+200x60,0,60+200x40'], ['0fr 1fr o', '200x0:0,0+200x0'], ['fit-content(10px) o', '200x10:0,0+200x10'], ['1fr 2fr span100', '200x100:0,0+200x80,0,80+200x20'], ['minmax(10px,1fr) 3fr v', '200x160:0,0+200x40'], ['0fr 100', '200x100:0,0+200x0,0,0+200x100']], cols = [['1fr 1fr width:max-content span+2', '300x40:0,0+300x20,0,20+150x20,150,20+150x20'], ['1fr 2fr width:max-content span+2', '300x40:0,0+300x20,0,20+100x20,100,20+200x20'], ['auto 1fr width:min-content span+2', '80x80:0,0+80x40,0,40+30x40,30,40+50x40'], ['auto auto width:200px span+2', '200x60:0,0+200x40,0,40+85x20,85,40+115x20'], ['max-content auto width:200px hidden', '200x60:0,0+300x20,0,20+300x40,300,20+0x40'], ['minmax(0,1fr) auto width:max-content minw', '300x40:0,0+300x20,0,20+180x20,180,20+120x20'], ['.5fr .2fr width:max-content span', '210x40:0,0+147x40'], ['100px 1fr width:120px;gap:10px hidden', '120x90:0,0+120x40,0,50+100x40,110,50+10x40'], ['min-content 1fr width:fit-content 2', '105x40:0,0+30x40,30,0+75x40'], ['minmax(auto,60px) 1fr width:200px span+2', '200x60:0,0+200x40,0,40+60x20,60,40+140x20'], ['1fr 2fr width:200px hidden', '200x60:0,0+200x40,0,40+67x20,67,40+133x20']];
+  eq(rows.map(([k]) => t('grid-template-rows:' + k.slice(0, at(k)) + ';' + f(k)[0], f(k)[1])), rows.map(r => r[1]), 'rows');
+  eq(cols.map(([k]) => { const [, c, w, n] = k.match(/^(.*) (width:\S+) (\S+)$/); return t(w + ';grid-template-columns:' + c, C[n]); }), cols.map(r => r[1]), 'columns');
+});
+test('revert goes back to the sheet of the browser', () => {
+  const d = document.createElement('div'); d.innerHTML = '<style>.rv *{all:unset;display:revert} .rw h1{margin:0;font-size:10px;font-weight:400} .rw .m{margin:revert} .rw .a{all:revert} .rw .f{font-size:var(--none,revert)} .rw b{font-weight:300} .rw b.f{font-weight:revert-layer}</style><div class=rv><p>a</p><span>b</span><li>c</li></div><div class=rw style="font-size:16px"><h1 class=m>a</h1><h1 class=a>b</h1><h1 class=f>c</h1><b class=f>d</b></div>'; document.body.append(d);
+  const g = (s, ...k) => k.map(k => getComputedStyle(d.querySelector(s))[k]).join(); eq([g('.rv p', 'display', 'marginTop'), g('.rv span', 'display'), g('.rv li', 'display')], ['block,0px', 'inline', 'list-item'], 'a reset');
+  eq([g('.m', 'marginTop', 'fontSize'), g('.a', 'fontSize', 'fontWeight', 'display'), g('h1.f', 'fontSize', 'marginTop'), g('b.f', 'fontWeight')], ['6.7px,10px', '32px,700,block', '32px,0px', '700'], 'single properties'); d.remove();
+});
+test('to where scrollIntoView scrolls', () => {
+  const d = document.createElement('div'), was = [scrollX, scrollY]; d.style.cssText = 'width:300px;height:100px;border:7px solid;padding:5px;white-space:nowrap;font-size:0'; d.innerHTML = '<i style="display:inline-block;width:130px;height:80px"></i>'.repeat(6); document.body.append(d);
+  const s = (ov, from, o, i = 2) => { d.style.overflow = ov; d.scrollLeft = from; d.children[i].scrollIntoView(o); return d.scrollLeft; };
+  eq([s('auto', 0, { inline: 'start' }), s('hidden', 0, { inline: 'center' }), s('auto', 0, { inline: 'end' }), s('auto', 0), s('auto', 999), s('auto', 100), s('auto', 0, {}, 5)], [265, 175, 85, 85, 265, 100, 475], 'sideways'); d.remove(); scrollTo(...was);
+});
+test('controls and pictures without a box', () => {
+  const d = document.createElement('div'); d.style.cssText = 'display:inline-block;font:10px/20px Arial'; d.innerHTML = ['<textarea style="display:contents">a</textarea>', '<input style="display:contents">', '<svg style="display:contents" width=50 height=50></svg>', '<img style="display:contents" width=50 height=50>', '<i style="display:contents"><b style="display:inline-block;width:30px"></b></i>'].join(''); document.body.append(d);
+  eq([d.offsetWidth, d.querySelector('textarea').getClientRects().length], [30, 0], 'gone'); d.querySelector('textarea').style.color = 'red'; eq(d.offsetWidth, 30, 'and stay so'); d.remove();
+});
+test('points in scaled and turned boxes', () => {
+  const d = document.createElement('div'), was = [scrollX, scrollY]; d.style.cssText = 'position:absolute;left:0;top:0;width:600px;height:600px;z-index:99;background:#fff'; const b = (id, css, html = '') => `<div id=${id} style="position:absolute;${css}">${html}</div>`;
+  d.innerHTML = b('pt_a', 'left:0;top:0;width:100px;height:100px;transform:scale(2);transform-origin:0 0', b('pt_b', 'left:0;top:0;width:50px;height:20px') + b('pt_c', 'left:0;top:20px;width:50px;height:30px')) + b('pt_h', 'left:300px;top:0;width:100px;height:50px;overflow:hidden', b('pt_d', 'left:0;top:0;width:100px;height:100px;transform:rotate(90deg)', b('pt_e', 'left:0;top:0;width:20px;height:100px')));
+  document.body.append(d); scrollTo(0, 0); const at = (x, y) => (document.elementFromPoint(x, y) || {}).id;
+  eq([at(10, 10), at(10, 30), at(10, 50), at(90, 90), at(150, 150), at(310, 10), at(390, 10), at(310, 30), at(310, 90)], ['pt_b', 'pt_b', 'pt_c', 'pt_c', 'pt_a', 'pt_e', 'pt_e', 'pt_d', ''], 'seen where they are painted'); d.remove(); scrollTo(...was);
+});
+test('generated text follows its element', () => {
+  const d = document.createElement('div'); d.innerHTML = '<style>.gt{color:red} .gt::after{content:" x"} .gt.on{color:blue} .gb::before{content:"y";color:green} .gb.on::before{color:gray}</style><p><a class=gt>one</a> <b class=gb>two</b></p><ul><li>three</ul>'; document.body.append(d);
+  // With OXIDE_CHECK a stale colour stops the page here.
+  for (const e of [...d.querySelectorAll('a,b')]) { d.offsetHeight; e.classList.add('on'); d.offsetHeight; e.classList.remove('on'); d.offsetHeight; } eq(d.querySelector('p').offsetHeight > 0, true, 'drawn');
+  d.innerHTML = '<style>.gx{color:#000} .gx i::before{content:"MM"}</style><div class=gx><span style="color:#000"><i></i></span><span><i></i></span></div>'; const x = d.querySelector('.gx'); x.offsetHeight; x.style.color = 'red'; eq(x.offsetHeight > 0, true, 'alike before'); d.remove();
+});
+test('sticky boxes and the window', () => {
+  const d = document.createElement('div'), $ = i => document.getElementById(i), y = i => Math.round($(i).getBoundingClientRect().top), was = [scrollX, scrollY]; document.body.append(d); const H = innerHeight, far = '<div style="height:3000px"></div>';
+  const show = (html, css = '') => { d.innerHTML = `<style>#stw{font:16px/20px Arial} #stw p{margin:0;height:20px} ${css}</style><div id=stw>${html}</div>`; $('stw').scrollIntoView(); };
+  show(`<p id=st_n style="position:sticky;top:5px"><b id=st_nb>nav</b></p><p id=st_a>a</p>${far}<p id=st_z>z</p>`);
+  const top = scrollY; for (const by of [0, 300, 1500, 40, 0]) { scrollTo(0, top + by); eq([y('st_n'), y('st_nb') - y('st_n') < 5, y('st_a')], [5, true, y('stw') + 20], 'scrolled by ' + by); }
+  scrollTo(0, top + 900); const hit = document.elementFromPoint($('st_n').getBoundingClientRect().left + 3, 12); eq(hit.id, 'st_nb', 'is hit where it is seen');
+  // Where it is seen counts, not where it would be without sticking.
+  $('st_nb').scrollIntoView(); eq([Math.round(scrollY - top - 900), y('st_n')], [6, 5], 'scrolling to it'); scrollTo(0, top + 900); $('st_n').scrollIntoView({ block: 'end' }); eq(Math.abs(scrollY - Math.max(top + 925 - H, 0)) < 1, true, 'at the end');
+  show(`<div id=st_f style="position:fixed;left:0;top:10px;height:60px;overflow:auto;padding:4px"><p id=st_s style="position:sticky;top:0">s</p>${far}</div><div id=st_g style="position:fixed;left:0;top:200px"><p id=st_t style="position:sticky;top:0">t</p></div>${far}`);
+  scrollBy(0, 700); $('st_f').scrollTop = 500; eq([y('st_f'), y('st_s'), y('st_t')], [10, 14, 200], 'inside of fixed boxes'); scrollBy(0, 300); eq([y('st_s'), y('st_t')], [14, 200], 'at every position');
+  show(`<div style="transform:translateY(30px)"><p id=st_m style="position:sticky;top:7px"><b id=st_mb>m</b></p>${far}</div>`); scrollBy(0, 800); const r = $('st_m').getBoundingClientRect(); eq([Math.round(r.top), document.elementFromPoint(r.left + 3, r.top + 10).id], [37, 'st_mb'], 'moved ones are painted where they say');
+  show(`<div id=st_o style="height:100px;width:200px;overflow:auto;padding:15px 0 0"><p id=st_q style="position:sticky;top:2px">q</p>${far}</div>`); $('st_o').scrollTop = 400; eq(y('st_q') - y('st_o'), 17, 'padding is no place to stick to');
+  show(`<div style="display:grid;grid-template-rows:100px 100px;height:900px"><p id=st_i style="position:sticky;top:0">i</p><p id=st_j>j</p></div>${far}`); const in_ = y('st_i'); scrollBy(0, in_ + 60); eq([y('st_i'), y('st_j')], [0, 40], 'in a grid'); scrollBy(0, 60); eq([y('st_i'), y('st_j')], [0, -20], 'also past its row'); scrollBy(0, 780); eq([y('st_i'), y('st_j')], [-20, -800], 'but not out of the grid');
+  d.innerHTML = '<div style="position:absolute;display:table" id=st_k>text</div>'; d.style.visibility = 'hidden'; $('st_k').offsetTop; d.style.visibility = ''; eq($('st_k').offsetWidth > 5, true, 'text of a table that hangs elsewhere');
+  scrollTo(...was); d.remove();
+});
+test('frames of pages', () => {
+  // Sizes of boxes in a box that is 600 pixels wide; the numbers are those of another browser.
+  const d = document.createElement('div'); document.body.append(d);
+  const t = (html, ...want) => { d.innerHTML = `<div style="width:600px;font:16px/20px Arial;position:relative">${html}</div>`; const o = d.firstChild.getBoundingClientRect(); const got = [...d.querySelectorAll('.q')].map(e => { const r = e.getBoundingClientRect(); return [r.x - o.x, r.y - o.y, r.width, r.height].map(Math.round).join(' '); }); eq(got, want, html.replace(/<div|class=q|style=|<\/div>/g, '').slice(0, 90)); };
+  const b = (css, h = '') => `<div class=q style="${css}">${h}</div>`, H = h => `<div style="height:${h}px"></div>`, G = 'display:grid;grid-template-rows:', O = 'overflow:hidden';
+  t(b(G + 'auto 1fr auto;min-height:300px', b('height:50px') + b(O, H(900)) + b('height:40px')), '0 0 600 990', '0 0 600 50', '0 50 600 900', '0 950 600 40');
+  t(b(G + 'auto minmax(0,1fr) auto;max-height:300px', b('height:50px') + b(O, H(900)) + b('height:40px')), '0 0 600 300', '0 0 600 50', '0 50 600 210', '0 260 600 40');
+  t(b(G + 'auto auto auto;max-height:300px', b('height:50px') + b(O, H(900)) + b('height:40px')), '0 0 600 300', '0 0 600 50', '0 50 600 900', '0 950 600 40');
+  t(b(G + 'minmax(40px,max-content) minmax(30px,1fr) auto;max-height:100px', b('', H(60)) + b('', H(10)) + b('', H(20))), '0 0 600 100', '0 0 600 50', '0 50 600 30', '0 80 600 20');
+  t(b('display:grid;grid-template-columns:1fr 1fr;width:400px', b('width:100%;' + O, '<div style="width:900px;height:20px"></div>') + b('', 'x')), '0 0 400 20', '0 0 200 20', '200 0 200 20');
+  t(b('font-size:0;line-height:0', b('display:inline-block;width:50%;height:9px') + b('display:inline-block;width:50%;height:9px') + b('display:inline-block;width:100%;height:9px;vertical-align:top')), '0 0 600 18', '0 0 300 9', '300 0 300 9', '0 9 600 9');
+  t('<div style="display:flex;width:400px;align-items:flex-start"><canvas class=q width=120 height=80 style="max-width:100%;height:auto"></canvas><p style="margin:0">' + 'alpha beta gamma '.repeat(9) + '</p></div>', '0 0 120 80');
+  t(`<div style="display:flex;width:60px">${b('display:flex;flex-wrap:wrap', b('flex:0 0 100px;height:9px', '<b style="display:inline-block;width:30px"></b>') + b('width:20px;height:9px'))}</div>`, '0 0 60 18', '0 0 100 9', '0 9 20 9');
+  t(b('column-count:2;column-gap:0;column-fill:auto', H(100) + b('break-inside:avoid', b('height:30px') + b('height:40px;break-before:column'))), '0 0 600 130', '0 0 600 130', '0 100 300 30', '300 0 300 40');
+  t(b('justify-self:center', 'abc') + b('justify-self:end;width:100px;height:5px') + b('justify-self:start;margin-left:auto;width:50px;height:5px') + b('justify-self:right;height:5px;width:700px'), '287 0 26 20', '500 20 100 5', '550 25 50 5', '-100 30 700 5');
+  t('<fieldset class=q style="margin:0;padding:10px;border:2px solid"><legend class=q style="padding:0;width:80px">a</legend>' + b('', 'b') + '</fieldset>', '0 0 600 62', '12 0 80 20', '12 30 576 20');
+  t('<fieldset class=q style="margin:0;padding:10px;border:30px solid;position:relative;height:100px">' + b('height:50%', 'b') + '<legend class=q align=center style="padding:0;width:80px">a</legend>' + b('position:absolute;left:0;top:0;width:5px;height:100%') + '</fieldset>', '0 0 600 180', '40 40 520 50', '260 5 80 20', '30 30 5 120');
+  d.innerHTML = '<fieldset style="border:4px solid red;width:200px;height:40px"><legend>abc</legend></fieldset>'; d.firstChild.style.borderColor = 'blue'; eq(d.firstChild.offsetHeight > 40, true, 'colours of frames'); d.remove();
+});
+test('heights of the window', () => {
+  const H = document.documentElement, b = document.body, was = [H.style.cssText, b.style.cssText], v = (h, c) => { [H.style.cssText, b.style.cssText] = [h, c]; return [H.offsetHeight, b.offsetHeight]; };
+  eq([v('height:100%', 'height:100%;margin:0'), v('height:50%', 'height:50%;margin:0'), v('height:100%;overflow:hidden', 'height:100%;overflow:auto;margin:0')], [[innerHeight, innerHeight], [innerHeight / 2, innerHeight / 4], [innerHeight, innerHeight]], 'in percent');
+  const p = document.createElement('div'); p.style.height = '3000px'; b.append(p); b.scrollTop = 500; eq([b.scrollTop, scrollY, b.clientHeight === innerHeight, b.scrollHeight >= 3000], [500, 0, true, true], 'a body that scrolls itself'); b.scrollTop = 0; p.remove(); [H.style.cssText, b.style.cssText] = was;
+});
+test('what clips does not scroll', () => {
+  const d = document.createElement('div'); document.body.append(d); const g = css => { d.innerHTML = `<div style="${css}"><i></i></div>`; const s = getComputedStyle(d.firstChild); return s.overflowX + ' ' + s.overflowY; };
+  eq([g('overflow-x:clip'), g('overflow:clip'), g('overflow:hidden clip'), g('overflow:clip auto'), g('overflow-x:hidden'), g('overflow:visible scroll')], ['clip visible', 'clip clip', 'hidden clip', 'clip auto', 'hidden auto', 'auto scroll'], 'computed');
+  const was = [scrollX, scrollY]; d.innerHTML = '<div id=cl_o style="overflow-x:clip;width:100px"><div style="height:50px;width:300px"></div><p id=cl_h style="position:sticky;top:0;margin:0;height:20px">h</p><div style="height:3000px"></div></div>'; const o = d.firstChild, top = o.getBoundingClientRect().top + scrollY;
+  scrollTo(0, top + 500); o.scrollLeft = 50; eq([Math.round(document.getElementById('cl_h').getBoundingClientRect().top), o.scrollLeft], [0, 0], 'sticks through it'); scrollTo(...was); d.remove();
+});
+test('where focus and scrollIntoView go', () => {
+  const d = document.createElement('div'), was = [scrollX, scrollY], $ = i => document.getElementById(i); document.body.append(d); scrollTo(0, 0);
+  d.innerHTML = '<div id=fo_t></div><div style="height:3000px"></div><button id=fo_b style="display:block;height:20px;margin:0">b</button><div style="height:3000px"></div>'; const at = Math.round($('fo_b').getBoundingClientRect().top + scrollY), mid = Math.round(at + 10 - innerHeight / 2);
+  $('fo_b').focus({ preventScroll: true }); eq(scrollY, 0, 'left alone'); $('fo_b').blur(); $('fo_b').focus(); eq(Math.abs(scrollY - mid) <= 1, true, 'into the middle'); scrollBy(0, 100); const y = scrollY; $('fo_b').blur(); $('fo_b').focus(); eq(scrollY, y, 'not if it can be seen');
+  scrollTo(0, 0); $('fo_t').innerHTML = '<div id=fo_o style="height:200px;overflow:auto"><div style="height:900px"></div><p id=fo_x style="margin:0;height:20px;scroll-margin-top:30px">x</p><div style="height:900px"></div></div>'; $('fo_x').scrollIntoView(); eq($('fo_o').scrollTop, 870, 'in a box that is new'); $('fo_o').style.scrollPaddingTop = '15px'; $('fo_x').scrollIntoView(); eq($('fo_o').scrollTop, 855, 'with room above');
+  scrollTo(0, 0); d.innerHTML = '<div style="height:3000px"></div><div id=fo_f style="position:fixed;top:20px;left:0;height:100px;overflow:auto"><a id=fo_l href="#">l</a><div style="height:900px"></div></div>'; scrollTo(0, 900); $('fo_l').scrollIntoView(); $('fo_f').scrollIntoView(); eq([scrollY, $('fo_f').getBoundingClientRect().top], [900, 20], 'fixed boxes'); scrollTo(...was); d.remove();
+});
+test('places of text', () => {
+  const d = document.createElement('div'), r = document.createRange(); document.body.append(d); const at = (n, a, b) => { r.setStart(n, a); r.setEnd(n, b); const o = d.getBoundingClientRect(); return [...r.getClientRects()].map(q => [q.x - o.x, q.y - o.y, q.width, q.height].map(Math.round).join(' ')); };
+  d.style.cssText = 'width:200px;font:16px/20px Arial'; d.innerHTML = 'alpha beta gamma delta epsilon zeta eta theta<p style="margin:0;white-space:normal">  a   b <b>c</b></p>'; const t = d.firstChild, p = d.lastChild;
+  eq([at(t, 0, 5), at(t, 20, 45), at(t, 23, 23)], [['0 1 39 17'], ['158 1 13 17', '0 21 152 17'], ['0 21 0 17']], 'lines'); eq([at(p.firstChild, 2, 3), at(p.firstChild, 6, 7), at(p.firstChild, 4, 4)], [['0 41 9 17'], ['13 41 9 17'], ['13 41 0 17']], 'spaces');
+  d.style.visibility = 'hidden'; eq(at(t, 0, 5), ['0 1 39 17'], 'hidden text'); d.style.visibility = ''; r.selectNode(p); eq([r.getBoundingClientRect().height, r.getClientRects().length], [20, 3], 'boxes'); r.selectNodeContents(document.createTextNode('x')); eq([r.getClientRects().length, r.getBoundingClientRect().width], [0, 0], 'not in the page'); d.remove();
+});
+test('sizes of code and aligned blocks', () => {
+  const d = document.createElement('div'); document.body.append(d); const z = html => { d.innerHTML = html; return parseFloat(getComputedStyle(d.querySelector('.q')).fontSize); };
+  d.style.cssText = 'font:16px Arial'; eq([z('<code class=q>a</code>'), z('<div style="font-size:medium"><code class=q>a</code></div>'), z('<div style="font-size:medium"><pre style="font-size:2em" class=q>a</pre></div>'), z('<div style="font-size:medium"><pre style="font-family:Consolas,monospace" class=q>a</pre></div>')], [16, 13, 26, 16], 'monospace');
+  const x = html => { d.innerHTML = `<div style="width:600px;font:16px/20px Arial">${html}</div>`; const e = d.querySelector('.q'); return [Math.round(e.getBoundingClientRect().x - d.getBoundingClientRect().x), getComputedStyle(e).textAlign]; }, T = '<table style="width:300px;border-spacing:0"><td class=q style="padding:0">a</table>';
+  eq([x(`<center>${T}</center>`), x(`<div align=right>${T}</div>`), x('<div align=right><div class=q style="width:100px">a</div></div>'), x('<div style="text-align:right"><div class=q style="width:100px">a</div></div>')], [[150, 'start'], [300, 'start'], [500, '-webkit-right'], [0, 'right']], 'tables and blocks'); d.remove();
+});
+test('styles behind :has() and of generated boxes', () => {
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<style>.hs:has(:checked) + .hz,.hs:has(.on) ~ .hy{color:red} .hp::before{content:"";display:inline-block;border:2px solid;width:9px;height:9px}</style><div class=hs><input type=checkbox><i></i></div><div class=hz>z</div><div class=hy>y</div><p><span style="color:rgb(1,2,3)"><i class=hp></i></span></p>';
+  const c = s => getComputedStyle(d.querySelector(s)).color, i = d.querySelector('input'); d.offsetHeight; const a = c('.hz'); i.click(); d.querySelector('.hs i').className = 'on'; eq([a !== c('.hz'), c('.hz'), c('.hy')], [true, 'rgb(255, 0, 0)', 'rgb(255, 0, 0)'], 'later siblings'); d.querySelector('p').style.color = 'blue'; eq(d.offsetHeight > 0, true, 'drawn'); d.remove();
+});
+test('scrolling to a sticky heading', () => {
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<div style="height:500px"></div><section><h6 id=stuckhead style="position:sticky;top:0;margin:0">h</h6><div style="height:4000px"></div></section>';
+  const h = d.querySelector('h6'), place = d.querySelector('section').getBoundingClientRect().top + scrollY; scrollTo(0, place + 2000); eq(Math.round(h.getBoundingClientRect().top), 0, 'sticks'); location.hash = 'stuckhead'; eq(Math.round(scrollY - place), 2000, 'fragment that is seen'); history.replaceState(null, '', location.pathname); d.remove(); scrollTo(0, 0);
+});
+test('nesting without end', () => {
+  const d = document.createElement('div'), css = document.createElement('style'), deep = (a, n, m, b = ')') => a.repeat(n) + m + b.repeat(n); document.body.append(d); document.head.append(css);
+  d.innerHTML = '<div>'.repeat(3000) + 'x'; let n = 0; for (let e = d; e; e = e.firstElementChild) n++; eq([n < 600, d.textContent, d.querySelectorAll('div').length], [true, 'x', 3000], 'markup'); d.offsetTop;
+  d.textContent = ''; let e = d; for (let i = 0; i < 1500; i++) e = e.appendChild(document.createElement('div')); e.textContent = 'y'; eq([d.offsetHeight >= 0, getComputedStyle(e).display, d.textContent, d.cloneNode(true).outerHTML.length > 15000], [true, 'none', 'y', true], 'tree'); d.textContent = '';
+  d.innerHTML = '<svg width=20 height=20>' + '<g>'.repeat(20000) + '<rect width=9 height=9>'; d.offsetTop; d.innerHTML = '<p id=q>q</p><p id=r>r</p>'; const [q, r] = d.children, of = p => getComputedStyle(q)[p];
+  css.textContent = `#q{width:9px;width:${deep('calc(', 50000, '1px')};height:7px;height:calc(${'- '.repeat(50000)}1px);color:red;color:${deep('light-dark(red,', 50000, 'red')};top:${deep('var(--z,', 50000, '1px')}}${deep(':not(', 50000, 'p')}{color:blue}${deep(':is(', 50000, 'p')}{color:blue}@supports ${deep('(', 50000, 'color:red')}{p{color:blue}}@media ${deep('(', 50000, 'min-width:1px')}{p{color:blue}}#r{width:${deep('calc(', 20, '5px + 1px')}}`;
+  eq([of('width'), of('height'), of('color'), getComputedStyle(r).width], ['9px', '7px', 'rgb(255, 0, 0)', '6px'], 'values'); css.textContent = '&,& &{color:red;'.repeat(30) + '}'.repeat(30) + '#q{width:3px}'; eq(of('width'), '3px', 'nested rules');
+  css.textContent = `:root{--a0:x x x x x x x x x x;${Array.from({ length: 15 }, (_, i) => `--a${i + 1}:${`var(--a${i}) `.repeat(10)}`).join(';')}}#q{width:4px;height:var(--a15)}`; eq([of('width'), of('height') !== ''], ['4px', true], 'growing variables');
+  let x; try { document.querySelector(deep(':not(', 50000, 'a')); } catch (y) { x = y.name; } eq([x, matchMedia(deep('(', 50000, 'min-width:1px')).matches, CSS.supports(deep('(', 50000, 'color:red'))], ['SyntaxError', false, false], 'from scripts'); d.remove(); css.remove();
+});
+test('end tags below the deepest level', () => {
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<div>'.repeat(700) + 'x' + '</div>'.repeat(700) + '<p>y</p>z'; eq([d.children.length, d.children[1].tagName, d.lastChild.data], [2, 'P', 'z'], 'same number of both');
+  d.innerHTML = '<ul>' + '<li>'.repeat(700) + '<b>'.repeat(700) + '</ul>q'; eq([d.children.length, d.firstChild.children.length, d.lastChild.data], [1, 700, 'q'], 'closed from outside'); d.remove();
+});
+test('callbacks that are proxies, and many rejections', async () => {
+  const log = []; await new Promise(r => setTimeout(new Proxy(() => log.push('no'), { get apply() { return (f, t, a) => { log.push(a.join()); r(); }; } }), 1, 7, 8)); await new Promise(r => setTimeout(new Proxy(r, {}))); eq(log, ['7,8'], 'trap');
+  let n = 0; const f = e => { e.preventDefault(); Promise.resolve().then(() => { for (let i = 0; i < 50; i++) ({ i }); }); n += e.reason.k; }; addEventListener('unhandledrejection', f); for (let i = 0; i < 300; i++) Promise.reject({ k: 1 });
+  await new Promise(r => setTimeout(r, 5)); removeEventListener('unhandledrejection', f); eq(n, 300, 'reasons');
+});
+test('limits of storage', () => {
+  let e; try { document.cookie = 'big=' + 'x'.repeat(5000); localStorage.setItem('big', 'x'.repeat(6e6)); } catch (x) { e = x.name; } eq([e, localStorage.getItem('big'), document.cookie.includes('big')], ['QuotaExceededError', null, false], 'too much'); localStorage.setItem('a', 'x'.repeat(4e6)); localStorage.setItem('a', 'y'.repeat(4.5e6)); localStorage.setItem('a', '1'); localStorage.setItem('b', 'x'.repeat(4e6)); eq([localStorage.a, localStorage.length], ['1', 2], 'replaced'); localStorage.clear(); eq(localStorage.length, 0, 'cleared');
+});
+/** Boxes of the elements with an id, relative to a container of the given style. */
+const lay = (css, html) => { const d = document.createElement('div'); d.style.cssText = 'position:relative;font:16px/20px Arial;box-sizing:border-box;' + css; d.innerHTML = '<style>#lay *{box-sizing:border-box}#lay p{margin:0}</style>' + html; d.id = 'lay'; document.body.append(d); const o = d.getBoundingClientRect(), v = [d.offsetHeight, ...[...d.querySelectorAll('[id]')].map(e => { const r = e.getBoundingClientRect(); return [r.x - o.x, r.y - o.y, r.width, r.height].map(Math.round).join(' '); })]; d.remove(); return v; };
+test('lines that are empty, and floats beside text', () => {
+  eq(['a<br><br>b', '<br><br>', 'a<br>', '<b></b><br>a', '<i style="display:inline-block"></i>'].map(h => lay('', h)[0]), [60, 40, 20, 40, 20], 'line breaks');
+  eq(lay('width:200px', 'abc <i id=x style="float:left;width:50px;height:30px"></i><b id=y style="display:inline-block;width:20px;height:9px"></b> <i id=z style="float:right;width:160px;height:10px"></i>d'), [20, '0 0 50 30', '80 6 20 9', '40 30 160 10'], 'floats in a line');
+  eq(lay('width:300px', '<i style="float:left;width:100px;height:50px"></i><div id=a style="overflow:hidden;margin-left:20px">x</div><div id=b style="overflow:hidden;width:250px">x</div><hr id=c>'), [80, '100 0 200 20', '0 50 250 20', '0 78 300 2'], 'boxes beside a float');
+});
+test('percentages in columns, and fields in rows', () => {
+  eq(lay('width:300px', '<div style="display:flex;flex-direction:column"><div style="height:80px"><p id=a style="height:50%"></p></div><div style="min-height:80px"><p id=b style="height:50%">x</p></div><div style="flex:0 0 60px"><p id=c style="height:100%"></p></div></div>'), [220, '0 0 300 40', '0 80 300 20', '0 160 300 60'], 'heights that are known');
+  eq(lay('width:200px', '<div style="display:flex"><input id=a style="width:100%"><button id=b style="width:90px;flex:none">b</button></div><div style="display:flex"><input id=c type=checkbox style="width:100%"><p id=d style="width:190px;flex:none"></p></div>'), [40, '0 0 110 21', '110 0 90 21', '4 24 13 13', '20 21 190 19'], 'fields give way');
+  eq(lay('width:300px', '<div id=f style="display:flex;flex-flow:column wrap;max-height:100px">' + '<p style="height:40px;width:50px"></p>'.repeat(4) + '<p id=l style="height:40px;width:50px"></p></div>'), [80, '0 0 300 80', '200 0 50 40'], 'columns below a limit');
+  eq(lay('width:300px', '<div style="display:flex;flex-wrap:wrap-reverse;width:100px"><p id=a style="width:60px;height:20px"></p><p id=b style="width:60px;height:30px"></p></div>'), [50, '0 30 60 20', '0 0 60 30'], 'lines the other way round');
+  eq(lay('width:200px', '<div style="display:grid;grid-template-columns:150px"><input id=a><select id=b><option>x</select></div>'), [40, '0 0 150 21', '0 21 150 19'], 'fields fill their cell');
+});
+test('titles of frames in other boxes', () => {
+  eq(lay('width:300px', '<fieldset id=f style="margin:0;padding:5px;border:2px solid"><legend id=l style="float:right">t</legend><p id=p>x</p></fieldset>'), [34, '0 0 300 34', '285 7 8 20', '7 7 286 20'], 'floating');
+  eq(lay('width:300px', '<div style="display:flex"><fieldset id=f style="margin:0;padding:5px;border:2px solid"><legend style="padding:0;width:120px">t</legend>x</fieldset></div>'), [52, '0 0 134 52'], 'as wide as its title');
+});
+test('heights in tables', () => {
+  const t = (css, h) => lay('width:300px', `<table cellspacing=0 cellpadding=0 style="${css}">${h}</table>`);
+  eq(t('height:200px', '<tr><td id=a>x<tr style="height:50px"><td id=b>x<tr style="height:25%"><td id=c>x'), [200, '0 0 8 100', '0 100 8 50', '0 150 8 50'], 'what is left');
+  eq(t('', '<tr style="height:60px"><td><i id=a style="display:inline-block;width:9px;height:10px"></i><td style="vertical-align:top"><i id=b style="display:inline-block;width:9px;height:10px"></i><td style="vertical-align:bottom"><i id=c style="display:inline-block;width:9px;height:10px"></i>'), [60, '0 25 9 10', '9 5 9 10', '18 45 9 10'], 'where contents stand');
+  eq(t('height:100px', '<thead id=a><tr><td>x<tbody id=b style="height:30px"><tr><td>x<tbody id=c><tr><td>x'), [100, '0 0 8 20', '0 20 8 30', '0 50 8 50'], 'groups');
+});
+test('places of spaces and of text that is turned', () => {
+  const d = document.createElement('div'), r = document.createRange(); d.style.cssText = 'position:relative;font:20px/20px Courier New;width:240px'; document.body.append(d);
+  const at = (n, a, b) => { const o = d.getBoundingClientRect(); r.setStart(n, a); r.setEnd(n, b); return [...r.getClientRects()].map(q => [q.x - o.x, q.width].map(Math.round).join(' ')); };
+  d.innerHTML = '<pre style="font:inherit;margin:0"><span>    </span>x  y </pre>'; const [s, t] = [d.querySelector('span').firstChild, d.firstChild.lastChild]; eq([at(s, 0, 4), at(s, 1, 2), at(t, 1, 3), at(t, 4, 5), at(s, 2, 2)], [['0 48'], ['12 12'], ['60 24'], ['96 12'], ['24 0']], 'kept spaces');
+  d.innerHTML = 'ab <b style="font-weight:400">cd</b> ef   gh '; eq([at(d.firstChild, 2, 3), at(d.lastChild, 0, 1), at(d.lastChild, 3, 4), Math.round(d.querySelector('b').getBoundingClientRect().width)], [['24 12'], ['60 12'], ['96 12'], 24], 'next to other boxes');
+  d.innerHTML = '<div style="transform:scale(.5);transform-origin:0 0;width:240px"><p style="margin:0">hello</p></div>'; const p = d.querySelector('p'); eq(at(p.firstChild, 0, 5), ['0 30'], 'smaller'); d.firstChild.style.transform = 'rotate(90deg)'; r.selectNodeContents(p); eq([Math.round(r.getBoundingClientRect().height), r.getBoundingClientRect().width < 30], [60,  true], 'turned');
+  d.style.cssText = 'white-space:pre-wrap;font:20px/20px Courier New;width:60px;text-align:right;position:relative'; d.textContent = 'ab   cd  '; eq([at(d.firstChild, 0, 2), at(d.firstChild, 5, 7), d.scrollWidth], [['36 24'], ['12 24'], 60], 'spaces that hang over'); d.remove();
+});
+test('ranges over long lists and texts', () => {
+  const d = document.createElement('div'), r = document.createRange(); document.body.append(d); d.innerHTML = '<p>1 <b>x</b> <i>y</i> text</p>'.repeat(3000); d.offsetHeight; let t = performance.now(); r.selectNodeContents(d); eq([r.getClientRects().length >= 3000, performance.now() - t < 15000], [true, true], 'many children');
+  d.innerHTML = '<p></p>'; const n = d.firstChild.appendChild(document.createTextNode('lorem ipsum dolor sit amet '.repeat(6400))); d.offsetHeight; t = performance.now(); let w = 0; for (let i = 0; i < 1000; i++) { r.setStart(n, i * 160); r.setEnd(n, i * 160 + 5); w += r.getBoundingClientRect().width > 0; } eq([w, performance.now() - t < 15000], [1000, true], 'many words'); d.remove();
+});
+test('what can have the focus', () => {
+  const d = document.createElement('div'); document.body.append(d); const can = h => { d.innerHTML = h; d.querySelector('#e').focus(); const v = document.activeElement?.id === 'e'; document.activeElement?.blur(); return +v; };
+  eq(['<input id=e>', '<input id=e style="visibility:hidden">', '<div style="visibility:hidden"><input id=e></div>', '<div inert><input id=e></div>', '<div hidden><input id=e></div>', '<input id=e type=hidden>', '<fieldset disabled><input id=e></fieldset>', '<fieldset disabled><legend><input id=e></legend></fieldset>', '<details><summary id=e>s</summary></details>', '<p id=e tabindex=x>', '<p id=e tabindex=-1>', '<p id=e contenteditable=false>', '<p id=e contenteditable>', '<svg><a id=e href="#"><text>x</text></a></svg>'].map(can), [1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1], 'by script');
+  d.innerHTML = '<style>.h{visibility:hidden}</style><p class=h><input id=e></p>'; const e = d.querySelector('#e'); e.parentNode.className = ''; e.focus(); eq(document.activeElement === e, true, 'shown just now'); e.blur();
+  d.innerHTML = '<fieldset disabled><legend><input name=a value=1></legend><input name=b value=2 id=e></fieldset><select><optgroup disabled><option id=o></select>'; eq([d.querySelectorAll('input:disabled').length, d.querySelector('#e').matches(':enabled'), d.querySelector('#o').matches(':disabled')], [1, false, true], 'switched off'); d.remove();
+});
+test('scrolling to what has the focus', async () => {
+  await popoverTest;
+  const d = document.createElement('div'), S = n => `<div style="height:${n}px"></div>`; document.body.prepend(d); const go = (h, f) => { d.innerHTML = h; const o = d.getBoundingClientRect().top + scrollY; scrollTo(0, o); f(d.querySelector('#e'), o); const v = Math.round(scrollY - o); document.activeElement?.blur(); return v; };
+  eq([go(S(150) + '<textarea id=e style="display:block;height:3000px">x</textarea>', e => e.focus()), go(S(150) + '<div id=e contenteditable style="height:3000px">text</div>', e => e.focus()), go(S(150) + '<div id=e tabindex=0 style="height:3000px">text</div>', e => e.focus())], [0, 0, 150], 'only the caret');
+  eq(go('<button id=e>x</button>' + S(3000) + '<dialog><button>x</button></dialog>', (e, o) => { e.focus(); scrollTo(0, o + 1500); const g = d.querySelector('dialog'); g.showModal(); g.close(); eq(document.activeElement === e, true, 'focus is back'); }), 1500, 'a dialog that is closed');
+  d.innerHTML = '<input id=e value=abc>'; const e = d.querySelector('#e'), v = () => [e.selectionStart, e.selectionEnd].join(); const l = [v()]; e.focus(); l.push(v()); e.setSelectionRange(1, 2); e.blur(); l.push(v()); e.focus(); l.push(v()); e.value = 'abcdef'; l.push(v()); eq(l, ['0,0', '0,0', '1,2', '1,2', '6,6'], 'carets of fields'); d.remove(); scrollTo(0, 0);
+});
+test(':has() with several steps', () => {
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<p id=a><u><i class=x></i></u></p><p id=b><i class=x></i></p><p id=c class=n><s class=x></s></p><b><i id=e><u></u></i></b>'; const q = s => [...d.querySelectorAll(s)].map(e => e.id || e.tagName).join();
+  eq([q('p:has(> u > .x)'), q('p:has(> u .x)'), q('p:has(+ p > .x)'), q('p:has(~ .n .x)'), q('p:has(+ p + .n)'), q('p:has(+ p ~ .n)'), q('i:has(b u)'), q('.n:has(~ p ~ b)'), q('p:has(~ b)')], ['a', 'a', 'a,b', 'a,b', 'a', 'a', '', '', 'a,b,c'], 'found'); const s = document.createElement('style'); s.textContent = '#a:has(> u > .on){color:red}'; d.append(s); const c = () => getComputedStyle(d.querySelector('#a')).color === 'rgb(255, 0, 0)', was = c(); d.querySelector('u .x').classList.add('on'); eq([was, c()], [false, true], 'after a change'); d.remove();
+});
+test('room beside and below floats', () => {
+  const H = '<i style="float:left;width:100%;height:60px"></i>', S = '<i style="float:right;width:100px;height:200px"></i>', B = (css, h) => `<div id=b style="overflow:hidden;${css}"><p style="height:${h}px">`;
+  eq([lay('width:300px', H + S + B('', 90)), lay('width:300px', H + B('width:100%', 20)), lay('width:300px', H + S + B('width:250px', 20))].map(v => v[1]), ['0 60 200 90', '0 60 300 20', '0 260 250 20'], 'below a wide one');
+  eq(lay('width:300px;overflow:hidden', `<section id=s style="margin-top:20px">${H}${S}<div id=b style="overflow:hidden;margin-top:80px"><p style="height:70px"></p></div></section>`), [280, '0 20 300 130', '0 80 200 70'], 'as the first box of another one');
+  eq(lay('width:300px', '<i style="float:left;width:80px;height:40px"></i><i style="float:left;clear:left;width:150px;height:50px"></i>' + B('', 45)), [45, '150 0 150 45'], 'narrow and high');
+});
+test('marks of lists', () => {
+  const U = (css, h) => lay('width:300px', `<ul style="margin:0;padding:0 0 0 40px;${css}"><li id=l>${h}</ul>`);
+  eq(['', '<div></div>', '<p style="height:5px"></p>', '<p style="font:10px/12px Arial">x</p>'].map(h => [U('', h)[0], U('list-style:none', h)[0]]), [[20, 0], [20, 0], [20, 5], [18, 12]], 'a line of their own');
+  eq([U('', '<p id=p style="font:10px/12px Arial">x</p>')[2], U('list-style:inside', '<p id=p>x</p>')[2], U('list-style:inside', '<b id=p style="font-weight:400">x</b>')[2], U('list-style:inside decimal', '<b id=p style="font-weight:400">x</b>')[2]], ['40 6 260 12', '40 20 260 20', '62 1 8 17', '58 1 8 17'], 'and the text');
+  const d = document.createElement('div'); d.innerHTML = '<ul style="list-style:square inside"><li><li style="list-style-position:outside"></ul>'; document.body.append(d); eq([...d.querySelectorAll('li')].map(l => getComputedStyle(l).listStylePosition), ['inside', 'outside'], 'inherited'); d.remove();
+});
+test('fields that take the width of their container', () => {
+  const F = f => lay('width:700px', `<div style="display:flex"><main id=m style="flex:1">${f}</main><aside id=a style="width:220px">x</aside></div>`).slice(1).map(v => v.split(' ')[2]);
+  eq([F('<textarea cols=80 style="width:100%"></textarea>'), F('<textarea cols=80 style="width:calc(100% - 20px)"></textarea>'), F('<input size=80 style="width:100%">')], [['480', '220'], ['480', '220'], ['480', '220']], 'give way');
+  eq(lay('width:300px', '<div style="float:left;font:14px Arial" id=f><input type=color id=c style="width:auto"></div>').slice(1), ['0 0 12 27', '0 0 12 27'], 'colours');
+});
+test('nodes inside of themselves, and fields that are not checked', () => {
+  const d = document.createElement('div'); document.body.append(d); const name = f => { try { f(); return 'ok'; } catch (e) { return e.name; } };
+  d.innerHTML = '<div id=w><p id=h></p></div><template id=t><i></i></template>'; const h = d.querySelector('#h'), t = d.querySelector('#t'), s = h.attachShadow({ mode: 'open' }); s.innerHTML = '<div></div>';
+  eq([() => s.firstChild.append(h), () => s.append(d.querySelector('#w')), () => s.replaceChildren(d), () => t.content.append(t), () => t.content.firstChild.append(t), () => s.firstChild.append(t)].map(name), [...Array(5).fill('HierarchyRequestError'), 'ok'], 'inserted'); eq(s.innerHTML.startsWith('<div>'), true, 'nothing is lost');
+  s.innerHTML = '<input>'; s.firstChild.focus(); const a = document.activeElement === h; d.querySelector('#w').remove(); eq([a, document.activeElement === document.body], [true, true], 'the focus goes with it');
+  d.innerHTML = '<form><fieldset disabled><legend><input id=l required></legend><input id=c required></fieldset><input id=r required readonly><input id=y type=hidden required><button id=b type=button></button><input id=o required></form>'; const f = d.firstChild, bad = []; f.addEventListener('invalid', e => bad.push(e.target.id), true);
+  eq([[...'lcrybo'].map(i => { const e = d.querySelector('#' + i); return +e.willValidate + '' + +e.checkValidity() + +e.validity.valueMissing; }), bad.join()], [['101', '010', '010', '010', '010', '101'], 'l,o'], 'checked');
+  d.querySelector('#l').value = d.querySelector('#o').value = 'x'; let sent = 0; f.onsubmit = e => { e.preventDefault(); sent++; }; f.requestSubmit(); eq([sent, f.checkValidity()], [1, true], 'sent'); d.remove();
+});
+test('fields without the look of the system', () => {
+  const d = document.createElement('div'), s = document.createElement('style'); d.style.cssText = 'font:16px/20px Arial;width:300px'; s.textContent = '.mark::before{content:"";display:block;width:10px;height:10px}'; document.body.append(s, d);
+  const size = (h, f = e => [getComputedStyle(e).display, e.offsetWidth, e.offsetHeight]) => { d.innerHTML = 'ab ' + h + ' <b>cd</b>'; return f(d.children[0]); }, line = () => d.children[1].offsetTop - d.offsetTop;
+  eq(['button', 'textarea', 'select'].map(t => size(`<${t} style="all:unset;width:80px;height:50px"></${t}>`)), Array(3).fill(['inline', 80, 50]), 'all: unset keeps width and height');
+  eq(['button', 'textarea', 'select', 'input', 'meter', 'progress'].map(t => size(`<${t} style="display:inline;width:80px;height:50px;box-sizing:border-box"></${t}>`)), Array(6).fill(['inline-block', 80, 50]), 'never in the line');
+  eq([size('<textarea style="all:unset"></textarea>', e => e.offsetHeight), line()], [40, 26], 'a text area stands on the line'); eq([size('<button style="width:80px;height:50px;padding:1px 6px;border:2px solid"></button>', e => e.offsetHeight), line()], [50, 33], 'an empty button too');
+  const box = c => size(`<input type=checkbox class=mark style="margin:0;appearance:none;${c}">`); eq([box(''), box('width:20px;height:20px'), box('display:block'), size('<input type=checkbox style="margin:0;appearance:none">')], [['inline-block', 10, 10], ['inline-block', 20, 20], ['block', 10, 10], ['inline-block', 0, 0]], 'boxes the page draws');
+  d.innerHTML = '<textarea style="all:unset;color:green">text</textarea>'; d.offsetHeight; d.firstChild.style.color = 'blue'; d.offsetHeight; d.remove(); s.remove();
+});
+test('the root of a shadow tree stays with its host', () => {
+  const d = document.createElement('div'), h = document.createElement('div'), s = h.attachShadow({ mode: 'open' }), name = f => { try { f(); return 'ok'; } catch (e) { return e.name; } }; document.body.append(d); d.append(h); s.innerHTML = '<b>1</b><i>2</i>';
+  eq([() => s.cloneNode(true), () => document.importNode(s, true), () => document.adoptNode(s), () => d.insertAdjacentElement('beforeend', s)].map(name), ['NotSupportedError', 'NotSupportedError', 'HierarchyRequestError', 'TypeError'], 'refused');
+  d.append(s); eq([d.innerHTML, s.innerHTML, s.host === h, h.shadowRoot === s, s.parentNode], ['<div></div><b>1</b><i>2</i>', '', true, true, null], 'only its contents move'); d.offsetHeight; d.remove();
+});
+test('titles and slots that change places', () => {
+  const d = document.createElement('div'); document.body.append(d); d.innerHTML = '<style>#lk :disabled{color:red}#lk input:enabled{color:green}</style><fieldset id=lk disabled><legend><input></legend></fieldset>'; const f = d.lastChild, c = () => [...f.querySelectorAll('input')].map(e => +(getComputedStyle(e).color === 'rgb(255, 0, 0)')).join('');
+  const v = [c()], n = document.createElement('legend'); n.innerHTML = '<input>'; f.prepend(n); v.push(c()); n.remove(); v.push(c()); eq(v, ['0', '01', '0'], 'a new title');
+  d.innerHTML = '<div></div>'; const h = d.firstChild, s = h.attachShadow({ mode: 'open' }); s.innerHTML = '<slot><b>own</b></slot>'; const b = s.querySelector('b'), w = () => b.offsetWidth > 0, l = [w()]; h.textContent = 'light'; l.push(w()); b.parentNode.append('more'); b.id = 'x'; l.push(w()); h.textContent = ''; l.push(w()); eq(l, [true, false, false, true], 'what a slot shows'); d.remove();
+});
+test('where words are divided', () => {
+  const H = (css, h) => { const d = document.createElement('div'); d.style.cssText = 'font:20px/20px Courier New;' + css; d.innerHTML = h; document.body.append(d); const v = [d.offsetWidth, d.offsetHeight / 20]; d.remove(); return v.join(); };
+  const M = h => H('width:min-content', h);
+  eq(['aaaa<wbr>bb', 'aaaa<b><wbr></b>bb', '<nobr>aaaa<wbr>bb</nobr>', 'aaaa&#8203;<i>bb</i>', 'aaaa&#8203;,b', 'aaaa<wbr> <wbr>bb'].map(M), Array(6).fill('48,2'), 'places for it');
+  eq([H('float:left', 'a <wbr> b'), H('float:left', 'a <wbr>'), H('width:60px;white-space:nowrap', 'aaaa<wbr>bbbb')], ['36,1', '12,1', '60,2'], 'spaces beside them');
+  eq(['aaaa-<b>bb</b>', 'aaaa?bb', 'a/b', 'aaaa(b)', 'aaaa,<b>(b)</b>', '-1', 'aa—<i>bb</i>', 'aa&nbsp;<i>b</i>'].map(M), ['60,2', '60,2', '36,1', '84,1', '60,2', '24,1', '24,3', '48,1'], 'signs and tags'); const L = h => +M(h).split(',')[1];
+  eq(['aaa日本<b>語</b>', '「あ」。', '한국어', '<nobr>한국</nobr>어'].map(L), [4, 1, 3, 2], 'wide scripts');
+  eq([M('aaaa<nobr>bb-cc</nobr>dd'), M('aaaa-<nobr>bb-cc</nobr>-dd'), M('<nobr>aa </nobr>bb')], ['132,1', '72,3', '60,1'], 'text that stays together'); eq(H('width:min-content;word-break:keep-all', '한국 어') === H('width:min-content', '<nobr>한국</nobr> 어'), true, 'keep-all');
+  eq([M('aaaa&shy;bb'), H('width:60px', 'aaaa&shy;bb'), H('width:59px', 'aa&shy;aa&shy;bb'), H('width:72px', 'aaaa&shy;bb'), H('width:84px', 'aaaa&shy;bb c&shy;c')], ['60,2', '60,2', '59,2', '72,1', '84,2'], 'hyphens');
+  const d = document.createElement('div'), r = document.createRange(); d.style.cssText = 'font:20px/20px Courier New;width:60px;position:relative'; d.innerHTML = 'aaaa&shy;bb'; document.body.append(d); const at = i => { r.setStart(d.firstChild, i); r.setEnd(d.firstChild, i + 1); const q = r.getBoundingClientRect(), o = d.getBoundingClientRect(); return [q.x - o.x, q.y - o.y].map(Math.round).join(' '); }; eq([at(3), at(6)], ['36 -2', '12 18'], 'letters behind a hyphen'); d.remove();
+});
+test('scripts', async () => {
+  const s = document.createElement('script'); s.textContent = 'window.dynInline = 1'; document.head.append(s); eq(window.dynInline, 1, 'inline dyn');
+  await new Promise((r, j) => { const s = document.createElement('script'); s.src = 'data:text/javascript,window.ext=5'; s.onload = r; s.onerror = j; document.head.append(s); }); eq(window.ext, 5, 'external dyn');
+  const i = new Image; await new Promise((r, j) => { i.onload = r; i.onerror = () => j('img'); i.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"></svg>'; }); eq([i.naturalWidth, i.complete], [12, true], 'image');
+});
+window.addEventListener('load', () => setTimeout(() => { eq(order, ['inline', 'defer:interactive', 'module', 'dcl'], 'script order'); eq(window.dyn, 42, 'dynamic import'); eq(window.early, 'numbernumber', 'async after a blocking script'); eq(document.readyState, 'complete', 'readyState'); finished = true; done(); }, 100));
+</script>
+</body></html>

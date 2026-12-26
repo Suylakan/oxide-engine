@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Tests of what the window tells pages</title><script src="kit.js"></script></head>
+<body><div id=box></div>
+<script>
+const css = (e, p) => getComputedStyle(e)[p], box = document.getElementById('box');
+const make = (html, q = '*') => { box.innerHTML = html; return box.querySelector(q); };
+
+test('color-scheme: values', () => {
+  const e = make('<i></i>');
+  const see = v => { e.style.colorScheme = 'initial'; e.style.colorScheme = v; return css(e, 'colorScheme'); };
+  eq(['light dark', 'dark light', 'only dark', 'dark only', 'only', 'normal', 'foo', 'foo dark', 'light light', 'none', 'only light dark', 'LIGHT', 'normal dark', 'only normal'].map(see),
+    ['light dark', 'dark light', 'dark only', 'dark only', 'normal', 'normal', 'foo', 'foo dark', 'light light', 'none', 'light dark only', 'light', 'normal', 'normal'], 'computed');
+  eq([CSS.supports('color-scheme', 'dark'), CSS.supports('color-scheme', 'only'), CSS.supports('color', 'light-dark(red, blue)'), CSS.supports('color', 'light-dark(red)')], [true, false, true, false], 'supports');
+});
+test('color-scheme: colours', () => {
+  const e = make('<div style="color-scheme:dark"><i></i><a href="x">a</a><input><p style="color:initial">p</p><div style="color-scheme:light"><b></b><input></div></div>', 'i');
+  const of = c => { e.style.color = c; return css(e, 'color'); };
+  eq(['Canvas', 'CanvasText', 'Field', 'LinkText', 'light-dark(red, blue)'].map(of), ['rgb(18, 18, 18)', 'rgb(255, 255, 255)', 'rgb(59, 59, 59)', 'rgb(158, 158, 255)', 'rgb(0, 0, 255)'], 'dark');
+  const [a, b] = box.querySelectorAll('input');
+  eq([css(a, 'color'), css(a, 'backgroundColor'), css(b, 'color'), css(b, 'backgroundColor')], ['rgb(255, 255, 255)', 'rgb(59, 59, 59)', 'rgb(0, 0, 0)', 'rgb(255, 255, 255)'], 'fields');
+  eq([css(box.querySelector('a'), 'color'), css(box.querySelector('p'), 'color'), css(box.querySelector('b'), 'colorScheme')], ['rgb(158, 158, 255)', 'rgb(255, 255, 255)', 'light'], 'text');
+  // The same declarations under another scheme are other colours.
+  e.parentNode.style.colorScheme = 'light';
+  eq([css(e, 'color'), css(a, 'backgroundColor')], ['rgb(255, 0, 0)', 'rgb(255, 255, 255)'], 'changed');
+});
+test('light-dark() in a shorthand and a variable', () => {
+  const e = make('<div style="--c: light-dark(rgb(1, 2, 3), rgb(4, 5, 6)); color-scheme: dark; border: 2px solid light-dark(red, lime); background: var(--c)"></div>');
+  eq([css(e, 'borderTopColor'), css(e, 'backgroundColor')], ['rgb(0, 255, 0)', 'rgb(4, 5, 6)'], 'values');
+});
+test('media queries have a handler', () => {
+  const m = matchMedia('(min-width: 1px)'), f = () => 0;
+  m.onchange = f;
+  eq([m.onchange === f, m.matches, m.media], [true, true, '(min-width: 1px)'], 'onchange');
+});
+test('full screen needs the user', async () => {
+  const e = document.body.appendChild(document.createElement('p')), log = [];
+  eq([document.fullscreenElement, document.fullscreenEnabled, document.webkitIsFullScreen, e.matches(':fullscreen'), CSS.supports('selector(:fullscreen)'), 'onfullscreenchange' in e, 'onfullscreenchange' in window], [null, true, false, false, true, true, false], 'at rest');
+  document.onfullscreenerror = x => log.push([x.target === e, x.bubbles, x.composed, x.cancelable]);
+  const no = await e.requestFullscreen().catch(x => x.name);
+  eq(log.length, 0, 'the promise comes first');
+  await new Promise(r => setTimeout(r, 100));
+  eq([no, log], ['TypeError', [[true, true, true, false]]], 'refused');
+  eq(await document.exitFullscreen().catch(x => x.name), 'TypeError', 'nothing to leave');
+  eq(await document.createElement('p').requestFullscreen().catch(x => x.name), 'TypeError', 'not in the document');
+  document.onfullscreenerror = null;
+  e.remove();
+});
+test('rules for paper', () => {
+  const e = document.body.appendChild(document.createElement('div')), s = document.createElement('style'), log = [];
+  s.textContent = '@media print { #paper { width: 1px } } @media screen { #paper { width: 2px } } @page { size: A4; margin: 1cm } #paper { height: 3px }';
+  e.id = 'paper'; e.append(s);
+  eq([css(e, 'width'), css(e, 'height')], ['2px', '3px'], 'media types');
+  eq(['print', 'screen', 'not print', 'only screen and (min-width: 1px)', 'print, screen', '(update: fast)'].map(q => matchMedia(q).matches), [false, true, true, true, true, true], 'matchMedia');
+  eq([css(e, 'printColorAdjust'), css(e, 'webkitPrintColorAdjust')], ['economy', 'economy'], 'initial');
+  e.style.cssText = '-webkit-print-color-adjust: exact';
+  eq([css(e, 'printColorAdjust'), css(s, 'printColorAdjust')], ['exact', 'exact'], 'inherited');
+  // Without a printer nothing happens.
+  window.onbeforeprint = () => log.push('before');
+  eq([print(), log, 'onafterprint' in window], [undefined, [], true], 'print');
+  window.onbeforeprint = null;
+  e.remove();
+});
+test('line breaks in markup', () => {
+  box.innerHTML = "<p title='a\r\nb'>x\r\ny\rz</p><textarea>\r\nq\r\n</textarea><pre>\n\nk</pre><pre><b>\n</b></pre><pre>\n<b>k</b></pre>";
+  const c = box.children;
+  eq([c[0].textContent, c[0].title, c[1].value, c[2].textContent, c[3].textContent, c[4].textContent], ['x\ny\nz', 'a\nb', 'q\n', '\nk', '\n', 'k'], 'innerHTML');
+  const p = document.createElement('pre');
+  p.textContent = '\nx';
+  eq(p.outerHTML, '<pre>\nx</pre>', 'outerHTML');
+  eq(new DOMParser().parseFromString('<pre>\n\nk\r\n</pre>', 'text/html').body.textContent, '\nk\n', 'document');
+});
+test('object URLs hold until they are read', async () => {
+  const make = () => URL.createObjectURL(new Blob(['metin'], { type: 'text/plain' }));
+  let u = make();
+  const f = fetch(u);
+  URL.revokeObjectURL(u);
+  eq(await (await f).text(), 'metin', 'fetch');
+  u = make();
+  const x = new XMLHttpRequest;
+  const sent = new Promise(r => x.onloadend = r);
+  x.open('GET', u);
+  x.send();
+  URL.revokeObjectURL(u);
+  await sent;
+  eq(x.responseText, 'metin', 'request');
+  eq(await fetch(u).then(() => 'read', e => e.name), 'TypeError', 'afterwards');
+});
+</script>
+</body></html>

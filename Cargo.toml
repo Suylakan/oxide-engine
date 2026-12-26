@@ -1,0 +1,21 @@
+[package]
+name = "oxide-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+winit = "0.30"
+softbuffer = "0.4"
+tiny-skia = "0.11"
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
+url = "2"
+# The same library ureq uses, for connections that stay open (WebSocket).
+native-tls = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+arboard = "3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

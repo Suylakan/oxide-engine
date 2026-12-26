@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html><head><title>Tests of the test kit</title><script src="kit.js"></script></head>
+<body><p id=p>a</p>
+<script>
+test('the kit runs', async () => { eq(document.querySelector('#p').textContent, 'a', 'text'); await 0; eq([1, 2], [1, 2], 'lists'); });
+</script>
+</body></html>
